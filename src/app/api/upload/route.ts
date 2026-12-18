@@ -23,11 +23,18 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     request.headers.get("x-real-ip") ||
     undefined;
 
-  let userId: number | null = null;
-  try {
-    userId = await getCurrentUserId();
-  } catch {
-    // Silencieux
+  const userId = await getCurrentUserId();
+  if (!userId) {
+    logApiCall({
+      endpoint,
+      method,
+      statusCode: 401,
+      durationMs: Date.now() - startTime,
+      errorMessage: "Upload refusé : utilisateur non authentifié",
+      userAgent,
+      ipAddress,
+    });
+    return NextResponse.json({ error: "Authentification requise" }, { status: 401 });
   }
 
   try {
@@ -54,6 +61,11 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
         { error: "Configuration serveur manquante. Contacte le support." },
         { status: 500 }
       );
+    }
+
+    const declaredLength = Number(request.headers.get("content-length") || 0);
+    if (declaredLength > 10 * 1024 * 1024) {
+      return NextResponse.json({ error: "Photo trop lourde. Maximum : 10 MB" }, { status: 413 });
     }
 
     if (!request.body) {
@@ -116,9 +128,22 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
       return NextResponse.json({ error: "Fichier vide" }, { status: 400 });
     }
 
-    // Convertir en base64 data URI
-    const base64 = Buffer.from(buffer).toString("base64");
-    const mimeType = request.headers.get("content-type") || "image/jpeg";
+    // Détecter le véritable format à partir de la signature binaire (pas du Content-Type client).
+    const bytes = Buffer.from(buffer);
+    const isJpeg = bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
+    const isPng = bytes.length >= 8 && bytes.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
+    const isWebp = bytes.length >= 12 && bytes.toString("ascii", 0, 4) === "RIFF" && bytes.toString("ascii", 8, 12) === "WEBP";
+    const isGif = bytes.length >= 6 && ["GIF87a", "GIF89a"].includes(bytes.toString("ascii", 0, 6));
+
+    const mimeType = isJpeg ? "image/jpeg" : isPng ? "image/png" : isWebp ? "image/webp" : isGif ? "image/gif" : null;
+    if (!mimeType) {
+      return NextResponse.json(
+        { error: "Format non pris en charge. Utilise JPEG, PNG, WebP ou GIF." },
+        { status: 415 }
+      );
+    }
+
+    const base64 = bytes.toString("base64");
     const dataUri = `data:${mimeType};base64,${base64}`;
 
     // ✅ Upload vers Cloudinary avec optimisations
@@ -182,7 +207,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     return NextResponse.json(
       {
         error: "Impossible d'envoyer la photo. Réessaie ou choisis une autre photo.",
-        details: errorMessage,
+        // Les détails du fournisseur restent dans les logs serveur.
       },
       { status: 500 }
     );

@@ -1,7 +1,7 @@
 // src/app/api/messages/send/route.ts
 import { NextResponse } from "next/server";
 import { db } from "@/db";
-import { messages, matches } from "@/db/schema";
+import { messages, matches, blocks } from "@/db/schema";
 import { and, eq, or } from "drizzle-orm";
 import { getCurrentUserId } from "@/lib/auth";
 import { requirePhoto } from "@/lib/photo-check";
@@ -39,7 +39,7 @@ export async function POST(req: Request) {
     const receiverId = Number(body.receiverId || body.toUserId);
     const content = String(body.content || body.message || "").trim();
 
-    if (!receiverId || isNaN(receiverId)) {
+    if (!Number.isSafeInteger(receiverId) || receiverId <= 0 || receiverId === userId) {
       logApiCall({ endpoint, method, statusCode: 400, durationMs: Date.now() - startTime, userId, errorMessage: "receiverId manquant", userAgent, ipAddress });
       return NextResponse.json({ error: "Destinataire manquant" }, { status: 400 });
     }
@@ -49,7 +49,27 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: "Message vide" }, { status: 400 });
     }
 
-    // 1. Vérifier si un match existe déjà
+    if (content.length > 5000) {
+      return NextResponse.json({ error: "Message trop long (maximum 5 000 caractères)" }, { status: 413 });
+    }
+
+    // Refuser toute communication si l'un des deux membres a bloqué l'autre.
+    const [block] = await db
+      .select({ id: blocks.id })
+      .from(blocks)
+      .where(
+        or(
+          and(eq(blocks.blockerUserId, userId), eq(blocks.blockedUserId, receiverId)),
+          and(eq(blocks.blockerUserId, receiverId), eq(blocks.blockedUserId, userId))
+        )
+      )
+      .limit(1);
+
+    if (block) {
+      return NextResponse.json({ error: "Cette conversation n'est pas disponible." }, { status: 403 });
+    }
+
+    // 1. Vérifier si un match mutuel existe déjà
     const existingMatches = await db
       .select()
       .from(matches)
@@ -61,25 +81,14 @@ export async function POST(req: Request) {
       )
       .limit(1);
 
-    let matchId: number;
-
-    if (existingMatches && existingMatches.length > 0) {
-      matchId = existingMatches[0].id;
-    } else {
-      // Créer le match s'il n'existe pas encore
-      const newMatches = await db
-        .insert(matches)
-        .values({
-          user1Id: userId,
-          user2Id: receiverId,
-        })
-        .returning();
-
-      if (!newMatches || newMatches.length === 0) {
-        throw new Error("Échec de la création du match");
-      }
-      matchId = newMatches[0].id;
+    if (!existingMatches || existingMatches.length === 0) {
+      return NextResponse.json(
+        { error: "Un match mutuel est nécessaire pour envoyer un message." },
+        { status: 403 }
+      );
     }
+
+    const matchId = existingMatches[0].id;
 
     // 2. Insérer le message (Messagerie 100% ILLIMITÉE)
     const newMessages = await db

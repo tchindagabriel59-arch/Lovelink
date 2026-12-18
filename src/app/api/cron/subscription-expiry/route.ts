@@ -3,6 +3,7 @@ import { db } from "@/db";
 import { users, notifications } from "@/db/schema";
 import { and, eq, gte, lt, isNotNull } from "drizzle-orm";
 import { sendPushToUser, PushTemplates } from "@/lib/push";
+import { timingSafeEqual } from "node:crypto";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -48,15 +49,22 @@ async function notifyUser(
 
 export async function GET(req: NextRequest) {
   try {
-    const authHeader = req.headers.get("authorization");
+    const authHeader = req.headers.get("authorization") || "";
     const cronSecret = process.env.CRON_SECRET;
-    const isVercelCron = req.headers.get("x-vercel-cron") === "1";
 
-    if (cronSecret) {
-      const ok = isVercelCron || authHeader === `Bearer ${cronSecret}`;
-      if (!ok) {
-        return NextResponse.json({ error: "Non autorisé" }, { status: 401 });
-      }
+    if (!cronSecret) {
+      console.error("[CRON subscription-expiry] CRON_SECRET is not configured.");
+      return NextResponse.json({ error: "Configuration cron manquante" }, { status: 503 });
+    }
+
+    const expected = Buffer.from(`Bearer ${cronSecret}`);
+    const provided = Buffer.from(authHeader);
+    const authorized =
+      provided.length === expected.length &&
+      timingSafeEqual(provided, expected);
+
+    if (!authorized) {
+      return NextResponse.json({ error: "Non autorisé" }, { status: 401 });
     }
 
     const now = new Date();
