@@ -3,6 +3,7 @@ import { db } from "@/db";
 import { users, notifications } from "@/db/schema";
 import { and, eq, gte, lt, isNotNull } from "drizzle-orm";
 import { sendPushToUser, PushTemplates } from "@/lib/push";
+import { timingSafeEqual } from "node:crypto";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -60,7 +61,7 @@ export async function GET(req: NextRequest) {
     const provided = Buffer.from(authHeader);
     const authorized =
       provided.length === expected.length &&
-      require("crypto").timingSafeEqual(provided, expected);
+      timingSafeEqual(provided, expected);
 
     if (!authorized) {
       return NextResponse.json({ error: "Non autorisé" }, { status: 401 });
