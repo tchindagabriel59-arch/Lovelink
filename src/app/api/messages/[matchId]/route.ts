@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/db";
-import { messages, matches, users } from "@/db/schema";
-import { eq, and, asc, ne } from "drizzle-orm";
+import { messages, matches, users, blocks } from "@/db/schema";
+import { eq, and, asc, ne, or } from "drizzle-orm";
 import { getCurrentUserId } from "@/lib/auth";
 import { createNotification } from "@/lib/notifications";
 import { sendPushToUser, PushTemplates } from "@/lib/push";
@@ -56,6 +56,21 @@ export async function GET(
     }
 
     const otherUserId = matchData.user1Id === userId ? matchData.user2Id : matchData.user1Id;
+
+    const [existingBlock] = await db
+      .select({ id: blocks.id })
+      .from(blocks)
+      .where(
+        or(
+          and(eq(blocks.blockerUserId, userId), eq(blocks.blockedUserId, otherUserId)),
+          and(eq(blocks.blockerUserId, otherUserId), eq(blocks.blockedUserId, userId))
+        )
+      )
+      .limit(1);
+
+    if (existingBlock) {
+      return NextResponse.json({ error: "Cette conversation n'est pas disponible." }, { status: 403 });
+    }
 
     const [allMessages, otherUser, _updateResult] = await Promise.all([
       db.select().from(messages).where(eq(messages.matchId, matchId)).orderBy(asc(messages.createdAt)),
@@ -135,6 +150,9 @@ export async function POST(
     }
 
     const cleanContent = content.trim();
+    if (cleanContent.length > 5000) {
+      return NextResponse.json({ error: "Message trop long (maximum 5 000 caractères)" }, { status: 413 });
+    }
 
     // 1. Récupérer le match et les infos de l'expéditeur
     const [match, senderData] = await Promise.all([
@@ -160,6 +178,23 @@ export async function POST(
       return NextResponse.json({ error: "Accès refusé" }, { status: 403 });
     }
 
+    const recipientId = matchData.user1Id === userId ? matchData.user2Id : matchData.user1Id;
+
+    const [existingBlock] = await db
+      .select({ id: blocks.id })
+      .from(blocks)
+      .where(
+        or(
+          and(eq(blocks.blockerUserId, userId), eq(blocks.blockedUserId, recipientId)),
+          and(eq(blocks.blockerUserId, recipientId), eq(blocks.blockedUserId, userId))
+        )
+      )
+      .limit(1);
+
+    if (existingBlock) {
+      return NextResponse.json({ error: "Cette conversation n'est pas disponible." }, { status: 403 });
+    }
+
     // 2. 🛡️ SÉCURITÉ : VÉRIFICATION D'ÉCHANGE DE CONTACTS AVANT 30 MESSAGES
     const contactRegex = /((?:\+?\d{1,3}[\s-]?)?(?:\d[\s-]?){8,14}|[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}|(snap|insta|ig|whatsapp|wa|fb|facebook|telegram|tg|tiktok)[\s:]*@?[\w\.]+)/i;
     
@@ -177,8 +212,6 @@ export async function POST(
         }, { status: 403 });
       }
     }
-
-    const recipientId = matchData.user1Id === userId ? matchData.user2Id : matchData.user1Id;
 
     // 3. Insérer le message
     const newMessage = await db.insert(messages).values({
