@@ -4,9 +4,13 @@ import { db } from "@/db";
 import { users } from "@/db/schema";
 import { eq } from "drizzle-orm";
 
-const JWT_SECRET = new TextEncoder().encode(
-  process.env.JWT_SECRET || "lovelink-super-secret-key-2024-change-me"
-);
+function getJwtSecret(): Uint8Array {
+  const secret = process.env.JWT_SECRET;
+  if (!secret || secret.length < 32) {
+    throw new Error("JWT_SECRET must be configured with at least 32 characters.");
+  }
+  return new TextEncoder().encode(secret);
+}
 
 export const AUTH_MAX_AGE_SECONDS = 60 * 60 * 24 * 365;
 
@@ -14,12 +18,12 @@ export async function createToken(userId: number) {
   return new SignJWT({ userId })
     .setProtectedHeader({ alg: "HS256" })
     .setExpirationTime("365d")
-    .sign(JWT_SECRET);
+    .sign(getJwtSecret());
 }
 
 export async function verifyToken(token: string) {
   try {
-    const { payload } = await jwtVerify(token, JWT_SECRET);
+    const { payload } = await jwtVerify(token, getJwtSecret());
     return payload as { userId: number };
   } catch {
     return null;
@@ -33,8 +37,16 @@ export async function getCurrentUserId(): Promise<number | null> {
     const token = cookieStore.get("auth_token")?.value;
     if (!token) return null;
     const payload = await verifyToken(token);
-    if (!payload?.userId) return null;
-    return payload.userId;
+    if (!Number.isSafeInteger(payload?.userId) || Number(payload.userId) <= 0) return null;
+
+    const [user] = await db
+      .select({ isBanned: users.isBanned })
+      .from(users)
+      .where(eq(users.id, Number(payload.userId)))
+      .limit(1);
+
+    if (!user || user.isBanned) return null;
+    return Number(payload.userId);
   } catch {
     return null;
   }
