@@ -52,6 +52,10 @@ export async function POST(req: Request) {
     }
 
     // 1. Vérifier si un match existe déjà
+    if (content.length > 5000) {
+      return NextResponse.json({ error: "Message trop long (maximum 5 000 caractères)" }, { status: 413 });
+    }
+
     const [target] = await db
       .select({ id: users.id, isBanned: users.isBanned })
       .from(users)

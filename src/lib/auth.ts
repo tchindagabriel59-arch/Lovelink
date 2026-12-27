@@ -4,11 +4,11 @@ import { db } from "@/db";
 import { users } from "@/db/schema";
 import { eq } from "drizzle-orm";
 
-// Aucune valeur de secours : le dépôt est public, un secret par défaut
-// permettrait à n'importe qui de fabriquer une session.
-function getJwtSecret() {
+function getJwtSecret(): Uint8Array {
   const secret = process.env.JWT_SECRET;
-  if (!secret) throw new Error("JWT_SECRET est requis");
+  if (!secret || secret.length < 32) {
+    throw new Error("JWT_SECRET must be configured with at least 32 characters.");
+  }
   return new TextEncoder().encode(secret);
 }
 
@@ -37,7 +37,15 @@ export async function getCurrentUserId(): Promise<number | null> {
     const token = cookieStore.get("auth_token")?.value;
     if (!token) return null;
     const payload = await verifyToken(token);
-    if (!payload?.userId) return null;
+    if (!payload || !Number.isSafeInteger(payload.userId) || payload.userId <= 0) return null;
+
+    const [user] = await db
+      .select({ isBanned: users.isBanned })
+      .from(users)
+      .where(eq(users.id, payload.userId))
+      .limit(1);
+
+    if (!user || user.isBanned) return null;
     return payload.userId;
   } catch {
     return null;

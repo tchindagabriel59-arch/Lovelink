@@ -59,6 +59,10 @@ export async function GET(
 
     const otherUserId = matchData.user1Id === userId ? matchData.user2Id : matchData.user1Id;
 
+    if (await isBlockedBetween(userId, otherUserId)) {
+      return NextResponse.json({ error: "Conversation indisponible" }, { status: 403 });
+    }
+
     const [allMessages, otherUser, _updateResult] = await Promise.all([
       db.select().from(messages).where(eq(messages.matchId, matchId)).orderBy(asc(messages.createdAt)),
       db.select({
@@ -137,6 +141,10 @@ export async function POST(
     }
 
     const cleanContent = content.trim();
+    // Les vocaux sont en base64 : limite bien plus haute que pour le texte
+    if (cleanContent.length > (isMedia(cleanContent) ? 4_000_000 : 5000)) {
+      return NextResponse.json({ error: "Message trop long" }, { status: 413 });
+    }
 
     // 1. Récupérer le match et les infos de l'expéditeur
     const [match, senderData] = await Promise.all([
