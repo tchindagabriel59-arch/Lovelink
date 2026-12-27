@@ -3,7 +3,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { db } from '@/db';
 import { payments, subscriptions, users } from '@/db/schema';
 import { getCurrentUserId } from '@/lib/auth';
-import { eq, or } from 'drizzle-orm';
+import { and, eq, or } from 'drizzle-orm';
 import { sendMetaEvent, getClientIp, generateEventId } from '@/lib/meta-capi';
 
 export async function GET(req: NextRequest) {
@@ -101,7 +101,7 @@ export async function GET(req: NextRequest) {
         const [claimedPayment] = await db
           .update(payments)
           .set({ status: "processing", verifiedAt: new Date(), metaEventId: capiEventId, updatedAt: new Date() })
-          .where(eq(payments.id, payment.id))
+          .where(and(eq(payments.id, payment.id), eq(payments.status, "pending")))
           .returning({ id: payments.id });
 
         if (!claimedPayment) {
