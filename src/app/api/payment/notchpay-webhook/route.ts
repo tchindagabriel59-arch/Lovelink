@@ -1,8 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/db";
 import { payments, users } from "@/db/schema";
-import { eq } from "drizzle-orm";
-import { timingSafeEqual } from "node:crypto";
+import { and, eq, or } from "drizzle-orm";
 import { verifyNotchPaySignature } from "@/lib/notchpay";
 import { getSubscriptionExpiryDate, BillingPeriod } from "@/lib/paydunya";
 
@@ -54,7 +53,12 @@ export async function POST(req: NextRequest) {
     const [payment] = await db
       .select()
       .from(payments)
-      .where(eq(payments.merchantTransactionId, merchantTxId))
+      .where(
+        or(
+          eq(payments.merchantTransactionId, merchantTxId),
+          eq(payments.paymentToken, reference)
+        )
+      )
       .limit(1);
 
     if (!payment) {
@@ -64,6 +68,17 @@ export async function POST(req: NextRequest) {
 
     if (payment.status === "completed" || payment.status === "success") {
       return NextResponse.json({ message: "Déjà traité" }, { status: 200 });
+    }
+
+    if (payment.status !== "pending") {
+      return NextResponse.json(
+        { message: "Paiement non disponible pour traitement", status: payment.status },
+        { status: payment.status === "processing" ? 202 : 409 }
+      );
+    }
+
+    if (data.merchant_reference && String(data.merchant_reference) !== payment.merchantTransactionId) {
+      return NextResponse.json({ error: "Référence marchand incohérente" }, { status: 400 });
     }
 
     // Le montant et la devise du webhook signé doivent correspondre à la commande locale.
@@ -82,7 +97,7 @@ export async function POST(req: NextRequest) {
     const [claimedPayment] = await db
       .update(payments)
       .set({ status: "processing", updatedAt: new Date(), webhookReceivedAt: new Date() })
-      .where(eq(payments.id, payment.id))
+      .where(and(eq(payments.id, payment.id), eq(payments.status, "pending")))
       .returning({ id: payments.id });
 
     if (!claimedPayment) {
@@ -145,13 +160,13 @@ export async function POST(req: NextRequest) {
           })
           .where(eq(users.id, userId));
 
-        console.log(`💎 Plan ${plan} activé pour utilisateur ${userId} jusqu'au ${expiresAt}`);
+        console.log(`💎 Plan ${plan} activé pour utilisateur ${userId} jusqu'au ${finalExpiry}`);
       }
     }
 
     await db
       .update(payments)
-      .set({ status: "completed", completedAt: new Date(), verifiedAt: new Date(), updatedAt: new Date() })
+      .set({ status: "success", completedAt: new Date(), verifiedAt: new Date(), updatedAt: new Date() })
       .where(eq(payments.id, payment.id));
 
     return NextResponse.json({ success: true, message: "Paiement NotchPay validé avec succès" });
