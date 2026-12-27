@@ -1,7 +1,7 @@
 // ============================================
 // 💳 HELPER NOTCH PAY - CAMEROUN (XAF)
 // ============================================
-import crypto from "crypto";
+import { createHmac, timingSafeEqual } from "node:crypto";
 
 const NOTCHPAY_PUBLIC_KEY = process.env.NOTCHPAY_PUBLIC_KEY || "";
 const NOTCHPAY_SECRET_KEY = process.env.NOTCHPAY_SECRET_KEY || "";
@@ -66,10 +66,15 @@ export async function createNotchPayPayment(
 export function verifyNotchPaySignature(payload: string, signature: string): boolean {
   if (!NOTCHPAY_HASH_KEY || !signature) return false;
   
-  const hmac = crypto
-    .createHmac("sha256", NOTCHPAY_HASH_KEY)
+  const expected = createHmac("sha256", NOTCHPAY_HASH_KEY)
     .update(payload)
     .digest("hex");
 
-  return hmac === signature;
+  const receivedBuffer = Buffer.from(signature, "utf8");
+  const expectedBuffer = Buffer.from(expected, "utf8");
+
+  return (
+    receivedBuffer.length === expectedBuffer.length &&
+    timingSafeEqual(receivedBuffer, expectedBuffer)
+  );
 }
