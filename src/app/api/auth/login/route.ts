@@ -17,7 +17,6 @@ export async function POST(req: NextRequest) {
       return NextResponse.json(
         {
           error: "Erreur base de données",
-          details: dbErr instanceof Error ? dbErr.message : String(dbErr),
           step: "db_connect",
         },
         { status: 500 }
@@ -65,7 +64,6 @@ export async function POST(req: NextRequest) {
       return NextResponse.json(
         {
           error: "Erreur recherche utilisateur",
-          details: findErr instanceof Error ? findErr.message : String(findErr),
           step: "find_user",
         },
         { status: 500 }
@@ -84,7 +82,6 @@ export async function POST(req: NextRequest) {
         {
           error: "Compte sans mot de passe (passwordHash vide)",
           step: "no_hash",
-          userId: user.id,
         },
         { status: 500 }
       );
@@ -98,10 +95,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json(
         {
           error: "Erreur vérification mot de passe",
-          details:
-            bcryptErr instanceof Error ? bcryptErr.message : String(bcryptErr),
           step: "bcrypt",
-          hashPrefix: String(user.passwordHash).slice(0, 10),
         },
         { status: 500 }
       );
@@ -132,8 +126,6 @@ export async function POST(req: NextRequest) {
       return NextResponse.json(
         {
           error: "Erreur création session",
-          details:
-            tokenErr instanceof Error ? tokenErr.message : String(tokenErr),
           step: "token",
         },
         { status: 500 }
@@ -163,7 +155,6 @@ export async function POST(req: NextRequest) {
     return NextResponse.json(
       {
         error: "Erreur lors de la connexion",
-        details: error instanceof Error ? error.message : String(error),
         step: "fatal",
       },
       { status: 500 }

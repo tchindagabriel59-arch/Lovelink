@@ -37,14 +37,14 @@ export default function MatchModal({ isOpen, onClose, matchedUser }: MatchModalP
 
       if (res.ok) {
         // Redirection directe vers la conversation
-        router.push(`/messages/${matchedUser.id}`);
+        router.push(`/messages?user=${matchedUser.id}`);
       } else {
         // En cas de souci, on redirige quand même vers le tchat
-        router.push(`/messages/${matchedUser.id}`);
+        router.push(`/messages?user=${matchedUser.id}`);
       }
     } catch (err) {
       console.error("Erreur envoi coucou:", err);
-      router.push(`/messages/${matchedUser.id}`);
+      router.push(`/messages?user=${matchedUser.id}`);
     } finally {
       setLoading(false);
       onClose();

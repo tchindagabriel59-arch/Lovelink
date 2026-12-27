@@ -30,6 +30,12 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     // Silencieux
   }
 
+  // Pas de limite "connecté" ici : l'inscription envoie la photo avant la création du compte
+  const contentType = request.headers.get("content-type") || "";
+  if (contentType && !contentType.startsWith("image/")) {
+    return NextResponse.json({ error: "Seules les images sont acceptées" }, { status: 400 });
+  }
+
   try {
     // Vérifier config Cloudinary
     if (
@@ -182,7 +188,6 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     return NextResponse.json(
       {
         error: "Impossible d'envoyer la photo. Réessaie ou choisis une autre photo.",
-        details: errorMessage,
       },
       { status: 500 }
     );

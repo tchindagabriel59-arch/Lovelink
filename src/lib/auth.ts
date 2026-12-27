@@ -4,9 +4,13 @@ import { db } from "@/db";
 import { users } from "@/db/schema";
 import { eq } from "drizzle-orm";
 
-const JWT_SECRET = new TextEncoder().encode(
-  process.env.JWT_SECRET || "lovelink-super-secret-key-2024-change-me"
-);
+// Aucune valeur de secours : le dépôt est public, un secret par défaut
+// permettrait à n'importe qui de fabriquer une session.
+function getJwtSecret() {
+  const secret = process.env.JWT_SECRET;
+  if (!secret) throw new Error("JWT_SECRET est requis");
+  return new TextEncoder().encode(secret);
+}
 
 export const AUTH_MAX_AGE_SECONDS = 60 * 60 * 24 * 365;
 
@@ -14,12 +18,12 @@ export async function createToken(userId: number) {
   return new SignJWT({ userId })
     .setProtectedHeader({ alg: "HS256" })
     .setExpirationTime("365d")
-    .sign(JWT_SECRET);
+    .sign(getJwtSecret());
 }
 
 export async function verifyToken(token: string) {
   try {
-    const { payload } = await jwtVerify(token, JWT_SECRET);
+    const { payload } = await jwtVerify(token, getJwtSecret());
     return payload as { userId: number };
   } catch {
     return null;

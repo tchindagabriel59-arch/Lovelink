@@ -1,4 +1,4 @@
-import { NextRequest, NextResponse } from "next/server";
+import { NextRequest, NextResponse, after } from "next/server";
 import { db } from "@/db";
 import { users } from "@/db/schema";
 import { eq } from "drizzle-orm";
@@ -98,7 +98,14 @@ export async function POST(req: NextRequest) {
       finalEmail = `phone_${cleanPhoneDigits}@phone.lovelink237.com`;
     }
 
-    if (calculateAge(birthDate) < 18) {
+    if (String(password).length < 6) {
+      return NextResponse.json(
+        { error: "Le mot de passe doit contenir au moins 6 caractères" },
+        { status: 400 }
+      );
+    }
+
+    if (Number.isNaN(new Date(birthDate).getTime()) || calculateAge(birthDate) < 18) {
       return NextResponse.json(
         { error: "Vous devez avoir au moins 18 ans" },
         { status: 400 }
@@ -174,15 +181,16 @@ export async function POST(req: NextRequest) {
     const token = await createToken(newUser.id);
 
     if (referrer) {
-      applyReferralReward(referrer.id, newUser.id).catch((err) => {
-        console.error("Erreur applyReferralReward:", err);
+      const referrerId = referrer.id;
+      after(async () => {
+        await applyReferralReward(referrerId, newUser.id);
       });
     }
 
     // Envoyer l'email de bienvenue seulement aux vrais emails
     if (isEmail && !finalEmail.includes("@phone.lovelink237.com")) {
-      sendWelcomeEmail(finalEmail, firstName).catch((err) => {
-        console.error("Erreur envoi email bienvenue:", err);
+      after(async () => {
+        await sendWelcomeEmail(finalEmail, firstName);
       });
     }
 

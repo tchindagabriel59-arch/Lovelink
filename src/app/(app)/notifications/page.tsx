@@ -279,7 +279,7 @@ export default function NotificationsPage() {
 
                     // 🔗 LIEN VERS LE PROFIL (si la notif vient d'un utilisateur) ou vers les messages
                     const targetUrl = n.fromUser?.id 
-                      ? (normType === "message" ? `/messages?match=${n.fromUser.id}` : `/discover/${n.fromUser.id}`) 
+                      ? (normType === "message" ? `/messages?user=${n.fromUser.id}` : `/discover/${n.fromUser.id}`) 
                       : "/dashboard";
 
                     return (

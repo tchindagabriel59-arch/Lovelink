@@ -3,9 +3,14 @@ import { db } from "@/db";
 import { users } from "@/db/schema";
 import { sql, isNull, or } from "drizzle-orm";
 import { sendPhotoReminderEmail } from "@/lib/emails";
+import { isCurrentUserAdmin } from "@/lib/auth";
 
 export async function POST(req: NextRequest) {
   try {
+    if (!(await isCurrentUserAdmin())) {
+      return NextResponse.json({ error: "Accès refusé" }, { status: 403 });
+    }
+
     // 🔍 Récupérer tous les utilisateurs sans photo
     const usersWithoutPhotos = await db
       .select({
@@ -58,7 +63,7 @@ export async function POST(req: NextRequest) {
   } catch (error: any) {
     console.error("Erreur relance photos:", error);
     return NextResponse.json(
-      { error: "Erreur lors de l'envoi des relances", details: error.message },
+      { error: "Erreur lors de l'envoi des relances" },
       { status: 500 }
     );
   }

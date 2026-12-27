@@ -55,13 +55,13 @@ function MatchModal({ isOpen, onClose, matchedUser }: MatchModalProps) {
 
       if (res.ok) {
         const data = await res.json();
-        router.push(`/messages/${data.matchId || matchedUser.id}`);
+        router.push(`/messages?match=${data.matchId}`);
       } else {
-        router.push(`/messages/${matchedUser.id}`);
+        router.push(`/messages?user=${matchedUser.id}`);
       }
     } catch (err) {
       console.error("Erreur envoi coucou:", err);
-      router.push(`/messages/${matchedUser.id}`);
+      router.push(`/messages?user=${matchedUser.id}`);
     } finally {
       setLoading(false);
       onClose();

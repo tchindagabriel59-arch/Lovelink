@@ -3,6 +3,7 @@ import { db } from "@/db";
 import { users } from "@/db/schema";
 import { eq } from "drizzle-orm";
 import { getCurrentUserId } from "@/lib/auth";
+import { isBlockedBetween } from "@/lib/access";
 
 function calculateDistance(lat1: number, lon1: number, lat2: number, lon2: number): number {
   const R = 6371;
@@ -67,7 +68,7 @@ export async function GET(
       .where(eq(users.id, profileId))
       .limit(1);
 
-    if (!profile) {
+    if (!profile || (await isBlockedBetween(userId, profileId))) {
       return NextResponse.json({ error: "Profil introuvable" }, { status: 404 });
     }
 
@@ -96,7 +97,7 @@ export async function GET(
     }
 
     return NextResponse.json({
-      profile: { ...profile, distance },
+      profile: { ...profile, latitude: undefined, longitude: undefined, distance },
     });
   } catch (error) {
     console.error("Erreur GET profile:", error);

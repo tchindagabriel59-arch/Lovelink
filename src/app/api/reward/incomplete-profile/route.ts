@@ -20,7 +20,8 @@ export async function POST(req: NextRequest) {
         and(
           eq(notifications.userId, userId),
           eq(notifications.type, "incomplete_profile"),
-          gte(notifications.createdAt, sevenDaysAgo)
+          gte(notifications.createdAt, sevenDaysAgo),
+          sql`${notifications.content} NOT LIKE '%[REWARDED]%'`
         )
       )
       .limit(1);
@@ -79,6 +80,24 @@ export async function POST(req: NextRequest) {
       newExpiresAt = new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000);
     }
 
+    // Marquer d'abord la relance comme utilisée (atomique : un double clic ne donne rien de plus)
+    const claimed = await db
+      .update(notifications)
+      .set({ isRead: true, content: sql`${notifications.content} || ' [REWARDED]'` })
+      .where(
+        and(
+          eq(notifications.userId, userId),
+          eq(notifications.type, "incomplete_profile"),
+          gte(notifications.createdAt, sevenDaysAgo),
+          sql`${notifications.content} NOT LIKE '%[REWARDED]%'`
+        )
+      )
+      .returning({ id: notifications.id });
+
+    if (claimed.length === 0) {
+      return NextResponse.json({ success: false, message: "Récompense déjà utilisée" });
+    }
+
     await db
       .update(users)
       .set({
@@ -87,18 +106,6 @@ export async function POST(req: NextRequest) {
         premiumPlan: "premium",
       })
       .where(eq(users.id, userId));
-
-    // Marquer la relance comme "récompensée" pour éviter le double bonus
-    await db
-      .update(notifications)
-      .set({ isRead: true, content: sql`${notifications.content} || ' [REWARDED]'` })
-      .where(
-        and(
-          eq(notifications.userId, userId),
-          eq(notifications.type, "incomplete_profile"),
-          gte(notifications.createdAt, sevenDaysAgo)
-        )
-      );
 
     return NextResponse.json({
       success: true,

@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/db";
 import { users } from "@/db/schema";
-import { eq } from "drizzle-orm";
+import { and, eq, isNull, or } from "drizzle-orm";
+import { isBlockedBetween } from "@/lib/access";
 import { getCurrentUserId } from "@/lib/auth";
 
 export async function GET(
@@ -25,7 +26,6 @@ export async function GET(
       .select({
         id: users.id,
         firstName: users.firstName,
-        lastName: users.lastName,
         birthDate: users.birthDate,
         gender: users.gender,
         city: users.city,
@@ -45,10 +45,10 @@ export async function GET(
         isPremium: users.isPremium,
       })
       .from(users)
-      .where(eq(users.id, targetId))
+      .where(and(eq(users.id, targetId), or(eq(users.isBanned, false), isNull(users.isBanned))))
       .limit(1);
 
-    if (!targetUser) {
+    if (!targetUser || (await isBlockedBetween(currentUserId, targetId))) {
       return NextResponse.json({ error: "Utilisateur introuvable" }, { status: 404 });
     }
 

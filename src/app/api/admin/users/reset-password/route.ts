@@ -4,24 +4,18 @@ import { db } from "@/db";
 import { users, passwordResetTokens } from "@/db/schema";
 import { eq } from "drizzle-orm";
 import bcrypt from "bcryptjs";
+import { randomInt } from "crypto";
+import { isCurrentUserAdmin } from "@/lib/auth";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 
-function notifyTelegram(text: string) {
-  const token = process.env.TELEGRAM_BOT_TOKEN;
-  const chatId = process.env.TELEGRAM_CHAT_ID;
-  if (!token || !chatId) return;
-  // fire-and-forget (ne bloque pas la réponse)
-  fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ chat_id: chatId, text, parse_mode: "HTML" }),
-  }).catch(() => {});
-}
-
 export async function POST(req: Request) {
   try {
+    if (!(await isCurrentUserAdmin())) {
+      return NextResponse.json({ success: false, error: "Accès refusé" }, { status: 403 });
+    }
+
     const body = await req.json().catch(() => ({} as any));
     const userId = Number(body.userId ?? body.id ?? body.targetUserId);
 
@@ -36,7 +30,7 @@ export async function POST(req: Request) {
     const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
     let random = "";
     for (let i = 0; i < 8; i++) {
-      random += chars.charAt(Math.floor(Math.random() * chars.length));
+      random += chars.charAt(randomInt(chars.length));
     }
     const temporaryPassword = `Lk-${random}`;
     const passwordHash = await bcrypt.hash(temporaryPassword, 10);
@@ -59,12 +53,6 @@ export async function POST(req: Request) {
       console.warn("[Admin-Reset] password_reset_tokens insert failed:", e);
     }
 
-    console.log(`[Admin-Reset] OK user #${userId} → ${temporaryPassword}`);
-
-    notifyTelegram(
-      `<b>🔑 CODE RESET LOVELINK</b>\n\nUser ID: <code>${userId}</code>\nCode: <code>${temporaryPassword}</code>`
-    );
-
     // Réponse compatible avec le plus grand nombre de frontends admin
     return NextResponse.json({
       success: true,
@@ -81,7 +69,7 @@ export async function POST(req: Request) {
   } catch (error: any) {
     console.error("[Admin-Reset] FATAL:", error);
     return NextResponse.json(
-      { success: false, error: error?.message || "Erreur serveur" },
+      { success: false, error: "Erreur serveur" },
       { status: 500 }
     );
   }

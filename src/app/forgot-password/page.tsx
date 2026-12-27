@@ -1,15 +1,13 @@
 "use client";
 
 import { useState } from "react";
-import { useRouter } from "next/navigation";
 import Link from "next/link";
 
 export default function ForgotPasswordPage() {
   const [identifier, setIdentifier] = useState("");
-  const [birthDate, setBirthDate] = useState("");
+  const [sent, setSent] = useState<"email" | "support" | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
-  const router = useRouter();
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -20,13 +18,13 @@ export default function ForgotPasswordPage() {
       const res = await fetch("/api/auth/forgot-password", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ identifier, birthDate }),
+        body: JSON.stringify({ identifier }),
       });
 
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Une erreur est survenue.");
 
-      router.push(data.redirectUrl);
+      setSent(data.method);
     } catch (err: any) {
       setError(err.message);
     } finally {
@@ -40,7 +38,7 @@ export default function ForgotPasswordPage() {
         <div className="text-center mb-6">
           <h1 className="text-2xl font-bold text-gray-900">Mot de passe oublié ?</h1>
           <p className="text-sm text-gray-500 mt-2">
-            Entrez vos informations pour choisir un nouveau mot de passe instantanément.
+            Entre ton e-mail pour recevoir un lien, ou ton numéro pour contacter le support.
           </p>
         </div>
 
@@ -48,6 +46,26 @@ export default function ForgotPasswordPage() {
           <div className="p-3 mb-4 text-sm text-red-600 bg-red-50 rounded-xl border border-red-200">
             {error}
           </div>
+        )}
+
+        {sent === "email" && (
+          <p className="p-3 mb-4 text-sm text-emerald-700 bg-emerald-50 rounded-xl border border-emerald-200">
+            Si un compte existe avec cet e-mail, un lien vient de t&apos;être envoyé. Pense à vérifier les spams.
+          </p>
+        )}
+        {sent === "support" && (
+          <p className="p-3 mb-4 text-sm text-emerald-700 bg-emerald-50 rounded-xl border border-emerald-200">
+            Pour un compte créé avec un numéro,{" "}
+            <a
+              className="font-bold underline"
+              href={`https://wa.me/221787533626?text=${encodeURIComponent("Bonjour, j'ai oublié mon mot de passe LoveLink. Mon numéro : " + identifier)}`}
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              écris au support sur WhatsApp
+            </a>
+            .
+          </p>
         )}
 
         <form onSubmit={handleSubmit} className="space-y-4">
@@ -61,19 +79,6 @@ export default function ForgotPasswordPage() {
               placeholder="Ex: 651387914 ou email@gmail.com"
               value={identifier}
               onChange={(e) => setIdentifier(e.target.value)}
-              className="w-full px-4 py-3 rounded-xl border border-gray-200 focus:ring-2 focus:ring-pink-500 outline-none transition"
-            />
-          </div>
-
-          <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1">
-              Votre Date de Naissance
-            </label>
-            <input
-              type="date"
-              required
-              value={birthDate}
-              onChange={(e) => setBirthDate(e.target.value)}
               className="w-full px-4 py-3 rounded-xl border border-gray-200 focus:ring-2 focus:ring-pink-500 outline-none transition"
             />
           </div>

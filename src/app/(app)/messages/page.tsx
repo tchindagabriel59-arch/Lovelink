@@ -304,6 +304,14 @@ function MessagesContent() {
     }
   }, [searchParams]);
 
+  // Liens "?user=ID" : ouvrir la conversation avec cette personne
+  useEffect(() => {
+    const userParam = searchParams.get("user");
+    if (!userParam) return;
+    const found = matchesList.find((m) => m.user.id === Number(userParam));
+    if (found) setSelectedMatch((current) => current ?? found.matchId);
+  }, [searchParams, matchesList]);
+
   const fetchMessages = useCallback(
     async (matchId: number, isInitial = false) => {
       if (isInitial) setLoadingMessages(true);
