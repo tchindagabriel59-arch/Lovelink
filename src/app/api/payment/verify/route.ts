@@ -88,25 +88,27 @@ export async function GET(req: NextRequest) {
 
       let capiEventId = payment.metaEventId;
 
-      // Mettre à jour
-      if (interpretedStatus !== payment.status) {
-        // Générer un eventId si pas encore de status success (pour CAPI Purchase)
-        if (interpretedStatus === 'success' && !capiEventId) {
-          capiEventId = generateEventId();
+      if (interpretedStatus === "success" && payment.status !== "success") {
+        const verifiedToken = String(statusData?.invoice?.token || "");
+        const verifiedAmount = Number(statusData?.invoice?.total_amount);
+        if (verifiedToken !== payment.paymentToken || !Number.isFinite(verifiedAmount) || verifiedAmount !== Number(payment.amount)) {
+          console.error("[PayDunya verify] Invoice token or amount mismatch for payment", payment.id);
+          return NextResponse.json({ error: "Les informations de la facture ne correspondent pas au paiement." }, { status: 400 });
         }
 
-        await db
-          .update(payments)
-          .set({
-            status: interpretedStatus,
-            verifiedAt: new Date(),
-            completedAt: interpretedStatus === 'success' ? new Date() : payment.completedAt,
-            metaEventId: capiEventId,
-            updatedAt: new Date(),
-          })
-          .where(eq(payments.id, payment.id));
+        if (!capiEventId) capiEventId = generateEventId();
 
-                if (interpretedStatus === "success") {
+        const [claimedPayment] = await db
+          .update(payments)
+          .set({ status: "processing", verifiedAt: new Date(), metaEventId: capiEventId, updatedAt: new Date() })
+          .where(eq(payments.id, payment.id))
+          .returning({ id: payments.id });
+
+        if (!claimedPayment) {
+          return NextResponse.json({ success: false, status: "processing" }, { status: 202 });
+        }
+
+        try {
           const now = new Date();
           const rawPlan = String(payment.plan || "").toLowerCase();
           const rawPeriod = String(payment.billingPeriod || "").toLowerCase();
@@ -231,6 +233,27 @@ export async function GET(req: NextRequest) {
             console.log(`[Meta CAPI] ✅ Purchase envoyé via verify - eventId: ${capiEventId}`);
           }
         }
+
+          await db
+            .update(payments)
+            .set({ status: "success", completedAt: new Date(), verifiedAt: new Date(), metaEventId: capiEventId, updatedAt: new Date() })
+            .where(eq(payments.id, payment.id));
+        } catch (activationError) {
+          await db
+            .update(payments)
+            .set({ status: "pending", updatedAt: new Date() })
+            .where(eq(payments.id, payment.id));
+          throw activationError;
+        }
+      } else if (interpretedStatus !== "success" && interpretedStatus !== payment.status) {
+        await db
+          .update(payments)
+          .set({
+            status: interpretedStatus,
+            verifiedAt: new Date(),
+            updatedAt: new Date(),
+          })
+          .where(eq(payments.id, payment.id));
       }
 
       return NextResponse.json({
