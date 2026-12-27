@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/db";
 import { payments, users, subscriptions, notifications } from "@/db/schema";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { verifyPayDunyaInvoice } from "@/lib/paydunya";
 import { sendPushToUser, PushTemplates } from "@/lib/push";
 
@@ -73,7 +73,7 @@ export async function POST(req: NextRequest) {
       const [claimedPayment] = await db
         .update(payments)
         .set({ status: "processing", updatedAt: now, webhookReceivedAt: now })
-        .where(eq(payments.id, payment.id))
+        .where(and(eq(payments.id, payment.id), eq(payments.status, "pending")))
         .returning({ id: payments.id });
 
       if (!claimedPayment) {
