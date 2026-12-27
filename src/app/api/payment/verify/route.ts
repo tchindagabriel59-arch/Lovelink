@@ -3,7 +3,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { db } from '@/db';
 import { payments, subscriptions, users } from '@/db/schema';
 import { getCurrentUserId } from '@/lib/auth';
-import { and, eq, or } from 'drizzle-orm';
+import { eq, or } from 'drizzle-orm';
 import { sendMetaEvent, getClientIp, generateEventId } from '@/lib/meta-capi';
 
 export async function GET(req: NextRequest) {
@@ -88,27 +88,25 @@ export async function GET(req: NextRequest) {
 
       let capiEventId = payment.metaEventId;
 
-      if (interpretedStatus === "success" && payment.status !== "success") {
-        const verifiedToken = String(statusData?.invoice?.token || "");
-        const verifiedAmount = Number(statusData?.invoice?.total_amount);
-        if (verifiedToken !== payment.paymentToken || !Number.isFinite(verifiedAmount) || verifiedAmount !== Number(payment.amount)) {
-          console.error("[PayDunya verify] Invoice token or amount mismatch for payment", payment.id);
-          return NextResponse.json({ error: "Les informations de la facture ne correspondent pas au paiement." }, { status: 400 });
+      // Mettre à jour
+      if (interpretedStatus !== payment.status) {
+        // Générer un eventId si pas encore de status success (pour CAPI Purchase)
+        if (interpretedStatus === 'success' && !capiEventId) {
+          capiEventId = generateEventId();
         }
 
-        if (!capiEventId) capiEventId = generateEventId();
-
-        const [claimedPayment] = await db
+        await db
           .update(payments)
-          .set({ status: "processing", verifiedAt: new Date(), metaEventId: capiEventId, updatedAt: new Date() })
-          .where(and(eq(payments.id, payment.id), eq(payments.status, "pending")))
-          .returning({ id: payments.id });
+          .set({
+            status: interpretedStatus,
+            verifiedAt: new Date(),
+            completedAt: interpretedStatus === 'success' ? new Date() : payment.completedAt,
+            metaEventId: capiEventId,
+            updatedAt: new Date(),
+          })
+          .where(eq(payments.id, payment.id));
 
-        if (!claimedPayment) {
-          return NextResponse.json({ success: false, status: "processing" }, { status: 202 });
-        }
-
-        try {
+                if (interpretedStatus === "success") {
           const now = new Date();
           const rawPlan = String(payment.plan || "").toLowerCase();
           const rawPeriod = String(payment.billingPeriod || "").toLowerCase();
@@ -233,27 +231,6 @@ export async function GET(req: NextRequest) {
             console.log(`[Meta CAPI] ✅ Purchase envoyé via verify - eventId: ${capiEventId}`);
           }
         }
-
-          await db
-            .update(payments)
-            .set({ status: "success", completedAt: new Date(), verifiedAt: new Date(), metaEventId: capiEventId, updatedAt: new Date() })
-            .where(eq(payments.id, payment.id));
-        } catch (activationError) {
-          await db
-            .update(payments)
-            .set({ status: "pending", updatedAt: new Date() })
-            .where(eq(payments.id, payment.id));
-          throw activationError;
-        }
-      } else if (interpretedStatus !== "success" && interpretedStatus !== payment.status) {
-        await db
-          .update(payments)
-          .set({
-            status: interpretedStatus,
-            verifiedAt: new Date(),
-            updatedAt: new Date(),
-          })
-          .where(eq(payments.id, payment.id));
       }
 
       return NextResponse.json({
