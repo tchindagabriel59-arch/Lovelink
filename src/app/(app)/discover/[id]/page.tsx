@@ -34,6 +34,7 @@ interface PublicProfile {
   photo2Url: string;
   photo3Url: string;
   photo4Url: string;
+  photoCount?: number;
   isOnline: boolean;
   lastSeen: string;
   isVerified: boolean;
@@ -159,7 +160,7 @@ export default function PublicProfilePage({
           <div className="mb-8">
             <h3 className="font-bold text-slate-800 flex items-center gap-2 mb-3">
               <Images className="w-5 h-5 text-emerald-500" />
-              Photos ({allPhotos.length})
+              Photos ({profile.photoCount ?? allPhotos.length})
             </h3>
             
             <div className="grid grid-cols-4 gap-2">
@@ -261,7 +262,7 @@ export default function PublicProfilePage({
         {/* BOUTONS D'ACTION FIXES EN BAS */}
         <div className="fixed lg:absolute bottom-0 left-0 right-0 p-4 bg-white/90 backdrop-blur border-t border-slate-100 flex gap-3 max-w-md mx-auto">
           <Link
-            href={`/messages?match=${profile.id}`}
+            href={`/messages?user=${profile.id}`}
             className="flex-1 py-3.5 bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold rounded-2xl flex items-center justify-center gap-2 transition"
           >
             <MessageCircle className="w-5 h-5" />

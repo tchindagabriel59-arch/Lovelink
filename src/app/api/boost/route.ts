@@ -3,6 +3,7 @@ import { db } from "@/db";
 import { users } from "@/db/schema";
 import { eq } from "drizzle-orm";
 import { getCurrentUserId } from "@/lib/auth";
+import { getPlan } from "@/lib/access";
 
 // Limites de boosts
 const BOOST_LIMITS = {
@@ -138,7 +139,10 @@ export async function POST() {
       );
     }
 
-    if (isPremium) {
+    const { isGold } = await getPlan(userId);
+    if (isGold) {
+      // Gold : boosts illimités (un seul actif à la fois)
+    } else if (isPremium) {
       // Premium : max 3 boosts par jour
       const today = new Date();
       today.setHours(0, 0, 0, 0);

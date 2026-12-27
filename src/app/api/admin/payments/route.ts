@@ -1,9 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/db";
-import { payments, users, subscriptions, notifications } from "@/db/schema";
+import { payments, users } from "@/db/schema";
 import { eq, desc, or, sql } from "drizzle-orm";
 import { getCurrentUserId } from "@/lib/auth";
-import { sendPushToUser, PushTemplates } from "@/lib/push";
+import { activatePayment } from "@/lib/activate-payment";
 
 export async function GET(req: NextRequest) {
   try {
@@ -145,207 +145,24 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ success: true, message: "Déjà validé" });
     }
 
-    const [user] = await db
-      .select()
-      .from(users)
-      .where(eq(users.id, payment.userId))
-      .limit(1);
-
-    if (!user) {
-      return NextResponse.json({ error: "Utilisateur introuvable" }, { status: 404 });
+    const result = await activatePayment(payment.id, "Validé manuellement (admin CM)");
+    if (!result.activated) {
+      return NextResponse.json({ success: true, message: "Déjà validé ou en cours" });
     }
 
-    const now = new Date();
-    const rawPlan = String(payment.plan || "").toLowerCase();
-    const rawPeriod = String(payment.billingPeriod || "").toLowerCase();
-    const isBoost = rawPlan.includes("boost");
-
-    // ═══════════════════════════════════════
-    // 🚀 BOOST (SUPPORT DE 1H / 24H / 3D / 7D)
-    // ═══════════════════════════════════════
-    if (isBoost) {
-      let hoursToAdd = 24;
-
-      if (
-        rawPeriod === "1h" ||
-        rawPeriod.includes("1h") ||
-        rawPeriod.includes("1 heure") ||
-        rawPeriod.includes("1heure")
-      ) {
-        hoursToAdd = 1;
-      } else if (
-        rawPeriod.includes("3d") ||
-        rawPeriod.includes("3j") ||
-        rawPeriod === "3"
-      ) {
-        hoursToAdd = 72;
-      } else if (
-        rawPeriod.includes("7d") ||
-        rawPeriod.includes("7j") ||
-        rawPeriod === "7"
-      ) {
-        hoursToAdd = 168;
-      }
-
-      // Empile si boost encore actif
-      let baseDate = now;
-      if (user.boostEndAt) {
-        const parsed = new Date(user.boostEndAt);
-        if (!isNaN(parsed.getTime()) && parsed > now) {
-          baseDate = parsed;
-        }
-      }
-
-      const newBoostEndAt = new Date(
-        baseDate.getTime() + hoursToAdd * 60 * 60 * 1000
-      );
-
-      await db
-        .update(users)
-        .set({
-          boostEndAt: newBoostEndAt,
-          lastBoostAt: now,
-          updatedAt: now,
-        })
-        .where(eq(users.id, user.id));
-
-      // Notifs
-      try {
-        const durationLabel =
-          hoursToAdd === 1 ? "1 heure" : `${hoursToAdd}h`;
-
-        await db.insert(notifications).values({
-          userId: user.id,
-          type: "boost_activated",
-          content: `🚀 Ton Boost (${durationLabel}) est activé jusqu'au ${newBoostEndAt.toLocaleString("fr-FR")} !`,
-          isRead: false,
-        });
-        await sendPushToUser(user.id, PushTemplates.boost());
-      } catch (e) {
-        console.error("Notif boost:", e);
-      }
-
-      // Marquer le paiement comme VALIDE (Comptabilisé dans les revenus)
-      await db
-        .update(payments)
-        .set({
-          status: "success",
-          completedAt: now,
-          verifiedAt: now,
-          updatedAt: now,
-          statusMessage: "Validé manuellement (admin CM)",
-        } as any)
-        .where(eq(payments.id, paymentId));
-
-      return NextResponse.json({
-        success: true,
-        type: "boost",
-        boostEndAt: newBoostEndAt.toISOString(),
-        message: `Boost activé (${hoursToAdd}h)`,
-      });
-    }
-
-    // ═══════════════════════════════════════
-    // 💎 PREMIUM / GOLD
-    // ═══════════════════════════════════════
-    const planName = rawPlan.includes("gold") ? "gold" : "premium";
-
-    let monthsToAdd = 1;
-    if (
-      rawPeriod.includes("year") ||
-      rawPeriod.includes("an") ||
-      rawPeriod.includes("1y") ||
-      rawPeriod === "yearly"
-    ) {
-      monthsToAdd = 12;
-    } else if (rawPeriod.includes("3")) {
-      monthsToAdd = 3;
-    } else if (rawPeriod.includes("6")) {
-      monthsToAdd = 6;
-    }
-
-    // Empile si premium encore actif
-    let baseDate = now;
-    if (user.isPremium && user.premiumExpiresAt) {
-      const parsed = new Date(user.premiumExpiresAt);
-      if (!isNaN(parsed.getTime()) && parsed > now) {
-        baseDate = parsed;
-      }
-    }
-
-    const newExpiry = new Date(baseDate);
-    newExpiry.setMonth(newExpiry.getMonth() + monthsToAdd);
-
-    await db
-      .update(users)
-      .set({
-        isPremium: true,
-        premiumPlan: planName,
-        premiumExpiresAt: newExpiry,
-        updatedAt: now,
-      })
-      .where(eq(users.id, user.id));
-
-    // Tracking subscription
-    try {
-      await db.insert(subscriptions).values({
-        userId: user.id,
-        plan: planName,
-        billingPeriod: monthsToAdd >= 12 ? "yearly" : "monthly",
-        amount: payment.amount || 0,
-        currency: payment.currency || "XOF",
-        status: "active",
-        startsAt: now,
-        expiresAt: newExpiry,
-        autoRenew: false,
-      });
-    } catch (e) {
-      console.error("Subscription insert:", e);
-    }
-
-    // Notifs
-    try {
-      await db.insert(notifications).values({
-        userId: user.id,
-        type: "premium_activated",
-        content: `💎 Ton ${planName === "gold" ? "Gold" : "Premium"} est activé jusqu'au ${newExpiry.toLocaleDateString("fr-FR")} !`,
-        isRead: false,
-      });
-
-      await sendPushToUser(user.id, {
-        title: planName === "gold" ? "🏆 Gold activé !" : "💎 Premium activé !",
-        body: `Abonnement actif jusqu'au ${newExpiry.toLocaleDateString("fr-FR")}. Profite !`,
-        icon: "/icon",
-        tag: "premium_activated",
-        url: "/premium",
-      });
-    } catch (e) {
-      console.error("Notif premium:", e);
-    }
-
-    // Marquer le paiement comme VALIDE (Comptabilisé dans les revenus)
-    await db
-      .update(payments)
-      .set({
-        status: "success",
-        completedAt: now,
-        verifiedAt: now,
-        updatedAt: now,
-        statusMessage: "Validé manuellement (admin CM)",
-      } as any)
-      .where(eq(payments.id, paymentId));
-
+    const isBoost = result.plan === "boost";
     return NextResponse.json({
       success: true,
-      type: "premium",
-      plan: planName,
-      premiumExpiresAt: newExpiry.toISOString(),
-      message: `${planName} activé jusqu'au ${newExpiry.toLocaleDateString("fr-FR")}`,
+      type: isBoost ? "boost" : "premium",
+      plan: result.plan,
+      ...(isBoost
+        ? { boostEndAt: result.until.toISOString() }
+        : { premiumExpiresAt: result.until.toISOString() }),
+      message: `${result.plan} activé jusqu'au ${result.until.toLocaleDateString("fr-FR")}`,
     });
   } catch (error) {
     console.error("Erreur POST validate payment:", error);
-    const msg = error instanceof Error ? error.message : String(error);
-    return NextResponse.json({ error: msg || "Erreur serveur" }, { status: 500 });
+    return NextResponse.json({ error: "Erreur serveur" }, { status: 500 });
   }
 }
 

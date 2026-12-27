@@ -468,3 +468,28 @@ function incompleteProfile14dTemplate(firstName: string): string {
     ${baseFooter}
   `;
 }
+
+// 🔑 Lien de réinitialisation du mot de passe (valable 15 minutes)
+export async function sendPasswordResetEmail(
+  userEmail: string,
+  firstName: string,
+  token: string
+) {
+  const link = `${SITE_URL}/reset-password?token=${token}`;
+  const safeName = firstName.replace(/[<>&"']/g, "");
+  try {
+    const { error } = await resend.emails.send({
+      from: FROM_EMAIL,
+      to: userEmail,
+      replyTo: REPLY_TO,
+      subject: "Réinitialise ton mot de passe LoveLink",
+      html: `<p>Salut ${safeName},</p>
+<p>Tu as demandé à changer ton mot de passe. Ce lien est valable 15 minutes :</p>
+<p><a href="${link}">Choisir un nouveau mot de passe</a></p>
+<p>Si ce n'est pas toi, ignore simplement cet email.</p>`,
+    });
+    if (error) console.error("Erreur envoi email reset:", error);
+  } catch (error) {
+    console.error("Erreur envoi email reset:", error);
+  }
+}

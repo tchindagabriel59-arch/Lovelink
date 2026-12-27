@@ -3,6 +3,7 @@ import { db } from "@/db";
 import { users, likes } from "@/db/schema";
 import { eq, and, notInArray, ne, sql, desc, or, isNull, gte, lte } from "drizzle-orm";
 import { getCurrentUserId } from "@/lib/auth";
+import { getBlockedIds } from "@/lib/access";
 
 export async function GET(req: NextRequest) {
   try {
@@ -37,6 +38,7 @@ export async function GET(req: NextRequest) {
 
     const interactedIds = interactedRecords.map((r) => r.toUserId);
     // Toujours s'exclure soi-même
+    interactedIds.push(...(await getBlockedIds(userId)));
     if (!interactedIds.includes(userId)) {
       interactedIds.push(userId);
     }
@@ -157,7 +159,7 @@ export async function GET(req: NextRequest) {
     return NextResponse.json(
       {
         error: "Erreur serveur",
-        details: error instanceof Error ? error.message : String(error),
+        
       },
       { status: 500 }
     );

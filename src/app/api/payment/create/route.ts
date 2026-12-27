@@ -114,6 +114,15 @@ export async function POST(req: NextRequest) {
       });
     }
 
+    if (plan === "boost" && period === "monthly") period = "24h";
+
+    // Refuse les combinaisons incohérentes (ex : Gold "24h" facturé 2 500 F au lieu de 5 000 F)
+    const allowedPeriods: string[] =
+      plan === "boost" ? ["1h", "24h", "3d", "7d"] : ["monthly", "yearly"];
+    if (!allowedPeriods.includes(period)) {
+      return NextResponse.json({ error: "Offre invalide" }, { status: 400 });
+    }
+
     // 3. Prix + description (avec cas spécial Mini-Boost 500 FCFA / 1h)
     const isMiniBoost = plan === "boost" && period === "1h";
 

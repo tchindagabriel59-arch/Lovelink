@@ -1,10 +1,10 @@
 // src/app/api/payment/verify/route.ts
 import { NextRequest, NextResponse } from 'next/server';
 import { db } from '@/db';
-import { payments, subscriptions, users } from '@/db/schema';
+import { payments } from '@/db/schema';
 import { getCurrentUserId } from '@/lib/auth';
-import { eq, or } from 'drizzle-orm';
-import { sendMetaEvent, getClientIp, generateEventId } from '@/lib/meta-capi';
+import { and, eq, or } from 'drizzle-orm';
+import { activatePayment } from '@/lib/activate-payment';
 
 export async function GET(req: NextRequest) {
   try {
@@ -14,7 +14,8 @@ export async function GET(req: NextRequest) {
     }
 
     const { searchParams } = new URL(req.url);
-    const txn = searchParams.get('txn');
+    // PayDunya ajoute ?token=, nos URLs de retour utilisent ?tx=
+    const txn = searchParams.get('txn') || searchParams.get('tx') || searchParams.get('token');
 
     if (!txn) {
       return NextResponse.json({ error: 'Transaction ID manquant' }, { status: 400 });
@@ -50,7 +51,8 @@ export async function GET(req: NextRequest) {
         status: 'success',
         plan: payment.plan,
         billingPeriod: payment.billingPeriod,
-        metaEventId: payment.metaEventId, // ← Renvoie l'eventId déjà stocké
+        metaEventId: payment.metaEventId,
+        amount: payment.amount,
       });
     }
 
@@ -88,149 +90,14 @@ export async function GET(req: NextRequest) {
 
       let capiEventId = payment.metaEventId;
 
-      // Mettre à jour
-      if (interpretedStatus !== payment.status) {
-        // Générer un eventId si pas encore de status success (pour CAPI Purchase)
-        if (interpretedStatus === 'success' && !capiEventId) {
-          capiEventId = generateEventId();
-        }
-
+      if (interpretedStatus === 'success') {
+        const result = await activatePayment(payment.id, 'PayDunya confirmé (retour client)');
+        if (result.activated) capiEventId = result.eventId;
+      } else if (interpretedStatus !== 'pending' && payment.status === 'pending') {
         await db
           .update(payments)
-          .set({
-            status: interpretedStatus,
-            verifiedAt: new Date(),
-            completedAt: interpretedStatus === 'success' ? new Date() : payment.completedAt,
-            metaEventId: capiEventId,
-            updatedAt: new Date(),
-          })
-          .where(eq(payments.id, payment.id));
-
-                if (interpretedStatus === "success") {
-          const now = new Date();
-          const rawPlan = String(payment.plan || "").toLowerCase();
-          const rawPeriod = String(payment.billingPeriod || "").toLowerCase();
-
-          // 🚀 BOOST
-          if (rawPlan.includes("boost")) {
-            let hours = 24;
-            if (rawPeriod.includes("3")) hours = 72;
-            if (rawPeriod.includes("7")) hours = 168;
-
-            const [u] = await db
-              .select({ boostEndAt: users.boostEndAt })
-              .from(users)
-              .where(eq(users.id, payment.userId))
-              .limit(1);
-
-            let base = now;
-            if (u?.boostEndAt && new Date(u.boostEndAt) > now) {
-              base = new Date(u.boostEndAt);
-            }
-            const boostEndAt = new Date(base.getTime() + hours * 60 * 60 * 1000);
-
-            await db
-              .update(users)
-              .set({
-                boostEndAt,
-                lastBoostAt: now,
-                updatedAt: now,
-              })
-              .where(eq(users.id, payment.userId));
-          }
-          // 💎 PREMIUM / GOLD
-          else {
-            const [u] = await db
-              .select({
-                isPremium: users.isPremium,
-                premiumExpiresAt: users.premiumExpiresAt,
-              })
-              .from(users)
-              .where(eq(users.id, payment.userId))
-              .limit(1);
-
-            let base = now;
-            if (u?.isPremium && u.premiumExpiresAt && new Date(u.premiumExpiresAt) > now) {
-              base = new Date(u.premiumExpiresAt);
-            }
-
-            const expiresAt = new Date(base);
-            if (rawPeriod === "yearly" || rawPeriod.includes("year")) {
-              expiresAt.setFullYear(expiresAt.getFullYear() + 1);
-            } else {
-              expiresAt.setMonth(expiresAt.getMonth() + 1);
-            }
-
-            const planName = rawPlan.includes("gold") ? "gold" : "premium";
-
-            if (payment.subscriptionId) {
-              await db
-                .update(subscriptions)
-                .set({
-                  status: "active",
-                  startsAt: now,
-                  expiresAt,
-                  updatedAt: now,
-                })
-                .where(eq(subscriptions.id, payment.subscriptionId));
-            }
-
-            await db
-              .update(users)
-              .set({
-                isPremium: true,
-                premiumPlan: planName,
-                premiumExpiresAt: expiresAt,
-                updatedAt: now,
-              })
-              .where(eq(users.id, payment.userId));
-          }
-
-          console.log(`Avantage activé pour user ${payment.userId}`);
-          // ... garde ton bloc Meta CAPI tel quel ensuite
-
-          // 📊 META CAPI - Envoyer Purchase si pas déjà envoyé par le webhook
-          const [user] = await db
-            .select()
-            .from(users)
-            .where(eq(users.id, payment.userId))
-            .limit(1);
-
-          if (user && capiEventId) {
-            const prices: Record<string, Record<string, number>> = {
-              premium: { monthly: 2500, yearly: 21000 },
-              gold: { monthly: 5000, yearly: 42000 },
-            };
-            const priceFCFA =
-              prices[payment.plan]?.[payment.billingPeriod] ||
-              Number(payment.amount) ||
-              2500;
-
-            sendMetaEvent({
-              eventName: 'Purchase',
-              eventId: capiEventId,
-              eventSourceUrl: 'https://lovelink237.com/premium/success',
-              userData: {
-                email: user.email,
-                firstName: user.firstName,
-                lastName: user.lastName,
-                clientIpAddress: getClientIp(req),
-                clientUserAgent: req.headers.get('user-agent') || undefined,
-              },
-              customData: {
-                currency: 'XOF',
-                value: priceFCFA,
-                content_name: `LoveLink ${payment.plan}`,
-                content_ids: [payment.plan],
-                content_type: 'product',
-              },
-            }).catch((err) => {
-              console.error('[Meta CAPI] Erreur Purchase (verify):', err);
-            });
-
-            console.log(`[Meta CAPI] ✅ Purchase envoyé via verify - eventId: ${capiEventId}`);
-          }
-        }
+          .set({ status: interpretedStatus, verifiedAt: new Date(), updatedAt: new Date() })
+          .where(and(eq(payments.id, payment.id), eq(payments.status, 'pending')));
       }
 
       return NextResponse.json({
@@ -238,6 +105,7 @@ export async function GET(req: NextRequest) {
         status: interpretedStatus,
         plan: payment.plan,
         billingPeriod: payment.billingPeriod,
+        amount: payment.amount,
         metaEventId: capiEventId, // ← Renvoie l'eventId pour le Pixel
       });
     }
@@ -251,7 +119,7 @@ export async function GET(req: NextRequest) {
   } catch (error) {
     console.error('Erreur vérification paiement:', error);
     return NextResponse.json(
-      { error: 'Erreur serveur', details: String(error) },
+      { error: 'Erreur serveur' },
       { status: 500 }
     );
   }

@@ -3,6 +3,7 @@ import { db } from "@/db";
 import { users, likes, matches } from "@/db/schema";
 import { and, eq, desc, or, notInArray, sql } from "drizzle-orm";
 import { getCurrentUserId } from "@/lib/auth";
+import { getBlockedIds } from "@/lib/access";
 
 export async function GET() {
   try {
@@ -46,8 +47,9 @@ export async function GET() {
     const alreadyRespondedIds = myActions.map((a) => a.toUserId);
 
     // 4. IDs à exclure
+    const blockedIds = await getBlockedIds(userId);
     const excludeIds = [
-      ...new Set([...matchedUserIds, ...alreadyRespondedIds, userId]),
+      ...new Set([...matchedUserIds, ...alreadyRespondedIds, ...blockedIds, userId]),
     ];
 
     // 5. Récupérer tous les likes reçus (pas encore traités)
@@ -103,7 +105,7 @@ export async function GET() {
           id: 0, // ID masqué pour empêcher l'accès direct au profil
           firstName: "?????",
           lastName: "",
-          birthDate: like.user.birthDate, // On garde l'âge seulement
+          birthDate: `${like.user.birthDate.slice(0, 4)}-01-01`, // Année seulement (âge approximatif)
           gender: like.user.gender,
           bio: null,
           city: null,

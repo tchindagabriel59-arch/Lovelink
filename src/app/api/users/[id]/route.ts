@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/db";
 import { users } from "@/db/schema";
-import { eq } from "drizzle-orm";
+import { and, eq, isNull, or } from "drizzle-orm";
+import { getPlan, isBlockedBetween } from "@/lib/access";
 import { getCurrentUserId } from "@/lib/auth";
 
 export async function GET(
@@ -25,7 +26,6 @@ export async function GET(
       .select({
         id: users.id,
         firstName: users.firstName,
-        lastName: users.lastName,
         birthDate: users.birthDate,
         gender: users.gender,
         city: users.city,
@@ -45,14 +45,21 @@ export async function GET(
         isPremium: users.isPremium,
       })
       .from(users)
-      .where(eq(users.id, targetId))
+      .where(and(eq(users.id, targetId), or(eq(users.isBanned, false), isNull(users.isBanned))))
       .limit(1);
 
-    if (!targetUser) {
+    if (!targetUser || (await isBlockedBetween(currentUserId, targetId))) {
       return NextResponse.json({ error: "Utilisateur introuvable" }, { status: 404 });
     }
 
-    return NextResponse.json({ user: targetUser });
+    // Gratuit : photo principale seulement, les autres ne quittent pas le serveur
+    const { photo1Url, photo2Url, photo3Url, photo4Url, ...publicUser } = targetUser;
+    const photoCount = [targetUser.photoUrl, photo1Url, photo2Url, photo3Url, photo4Url].filter(Boolean).length;
+    const canSeeAll = targetId === currentUserId || (await getPlan(currentUserId)).isPremium;
+
+    return NextResponse.json({
+      user: canSeeAll ? { ...targetUser, photoCount } : { ...publicUser, photoCount },
+    });
   } catch (error) {
     console.error("Erreur GET user public profile:", error);
     return NextResponse.json({ error: "Erreur serveur" }, { status: 500 });

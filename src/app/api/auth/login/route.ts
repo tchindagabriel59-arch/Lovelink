@@ -14,14 +14,7 @@ export async function POST(req: NextRequest) {
       await db.execute(sql`select 1`);
     } catch (dbErr) {
       console.error("DB CONNECT ERROR:", dbErr);
-      return NextResponse.json(
-        {
-          error: "Erreur base de données",
-          details: dbErr instanceof Error ? dbErr.message : String(dbErr),
-          step: "db_connect",
-        },
-        { status: 500 }
-      );
+      return NextResponse.json({ error: "Service temporairement indisponible" }, { status: 503 });
     }
 
     const body = await req.json();
@@ -32,7 +25,7 @@ export async function POST(req: NextRequest) {
 
     if (!inputIdentifier || !password) {
       return NextResponse.json(
-        { error: "Identifiant et mot de passe requis", step: "validation" },
+        { error: "Identifiant et mot de passe requis" },
         { status: 400 }
       );
     }
@@ -62,31 +55,20 @@ export async function POST(req: NextRequest) {
       user = rows[0] || null;
     } catch (findErr) {
       console.error("FIND USER ERROR:", findErr);
-      return NextResponse.json(
-        {
-          error: "Erreur recherche utilisateur",
-          details: findErr instanceof Error ? findErr.message : String(findErr),
-          step: "find_user",
-        },
-        { status: 500 }
-      );
+      return NextResponse.json({ error: "Service temporairement indisponible" }, { status: 503 });
     }
 
     if (!user) {
       return NextResponse.json(
-        { error: "Identifiant ou mot de passe incorrect", step: "not_found" },
+        { error: "Identifiant ou mot de passe incorrect" },
         { status: 401 }
       );
     }
 
     if (!user.passwordHash) {
       return NextResponse.json(
-        {
-          error: "Compte sans mot de passe (passwordHash vide)",
-          step: "no_hash",
-          userId: user.id,
-        },
-        { status: 500 }
+        { error: "Identifiant ou mot de passe incorrect" },
+        { status: 401 }
       );
     }
 
@@ -96,20 +78,21 @@ export async function POST(req: NextRequest) {
     } catch (bcryptErr) {
       console.error("BCRYPT ERROR:", bcryptErr);
       return NextResponse.json(
-        {
-          error: "Erreur vérification mot de passe",
-          details:
-            bcryptErr instanceof Error ? bcryptErr.message : String(bcryptErr),
-          step: "bcrypt",
-          hashPrefix: String(user.passwordHash).slice(0, 10),
-        },
-        { status: 500 }
+        { error: "Service temporairement indisponible" },
+        { status: 503 }
       );
     }
 
     if (!passwordMatch) {
       return NextResponse.json(
-        { error: "Identifiant ou mot de passe incorrect", step: "bad_password" },
+        { error: "Identifiant ou mot de passe incorrect" },
+        { status: 401 }
+      );
+    }
+
+    if (user.isBanned) {
+      return NextResponse.json(
+        { error: "Identifiant ou mot de passe incorrect" },
         { status: 401 }
       );
     }
@@ -130,13 +113,8 @@ export async function POST(req: NextRequest) {
     } catch (tokenErr) {
       console.error("TOKEN ERROR:", tokenErr);
       return NextResponse.json(
-        {
-          error: "Erreur création session",
-          details:
-            tokenErr instanceof Error ? tokenErr.message : String(tokenErr),
-          step: "token",
-        },
-        { status: 500 }
+        { error: "Service temporairement indisponible" },
+        { status: 503 }
       );
     }
 
@@ -161,12 +139,8 @@ export async function POST(req: NextRequest) {
   } catch (error) {
     console.error("Login fatal error:", error);
     return NextResponse.json(
-      {
-        error: "Erreur lors de la connexion",
-        details: error instanceof Error ? error.message : String(error),
-        step: "fatal",
-      },
-      { status: 500 }
+      { error: "Service temporairement indisponible" },
+      { status: 503 }
     );
   }
 }

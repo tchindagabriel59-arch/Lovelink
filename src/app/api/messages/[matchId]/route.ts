@@ -6,6 +6,8 @@ import { getCurrentUserId } from "@/lib/auth";
 import { createNotification } from "@/lib/notifications";
 import { sendPushToUser, PushTemplates } from "@/lib/push";
 import { requirePhoto } from "@/lib/photo-check";
+import { isBlockedBetween } from "@/lib/access";
+import { containsContact, isValidMedia, isMedia, CONTACT_UNLOCK_AFTER } from "@/lib/contact-filter";
 import { logApiCall } from "@/lib/api-logger";
 
 export const dynamic = "force-dynamic";
@@ -56,6 +58,10 @@ export async function GET(
     }
 
     const otherUserId = matchData.user1Id === userId ? matchData.user2Id : matchData.user1Id;
+
+    if (await isBlockedBetween(userId, otherUserId)) {
+      return NextResponse.json({ error: "Conversation indisponible" }, { status: 403 });
+    }
 
     const [allMessages, otherUser, _updateResult] = await Promise.all([
       db.select().from(messages).where(eq(messages.matchId, matchId)).orderBy(asc(messages.createdAt)),
@@ -135,6 +141,10 @@ export async function POST(
     }
 
     const cleanContent = content.trim();
+    // Les vocaux sont en base64 : limite bien plus haute que pour le texte
+    if (cleanContent.length > (isMedia(cleanContent) ? 4_000_000 : 5000)) {
+      return NextResponse.json({ error: "Message trop long" }, { status: 413 });
+    }
 
     // 1. Récupérer le match et les infos de l'expéditeur
     const [match, senderData] = await Promise.all([
@@ -160,17 +170,22 @@ export async function POST(
       return NextResponse.json({ error: "Accès refusé" }, { status: 403 });
     }
 
-    // 2. 🛡️ SÉCURITÉ : VÉRIFICATION D'ÉCHANGE DE CONTACTS AVANT 30 MESSAGES
-    const contactRegex = /((?:\+?\d{1,3}[\s-]?)?(?:\d[\s-]?){8,14}|[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}|(snap|insta|ig|whatsapp|wa|fb|facebook|telegram|tg|tiktok)[\s:]*@?[\w\.]+)/i;
-    
-    if (contactRegex.test(cleanContent)) {
-      const existingMsgs = await db.select().from(messages).where(eq(messages.matchId, matchId));
-      const msgCount = existingMsgs.length;
+    const otherId = matchData.user1Id === userId ? matchData.user2Id : matchData.user1Id;
+    if (await isBlockedBetween(userId, otherId)) {
+      return NextResponse.json({ error: "Conversation indisponible" }, { status: 403 });
+    }
+    if (!isValidMedia(cleanContent)) {
+      return NextResponse.json({ error: "Fichier non autorisé" }, { status: 400 });
+    }
 
-      if (msgCount < 30) {
-        const remaining = 30 - msgCount;
+    if (!isMedia(cleanContent) && containsContact(cleanContent)) {
+      const existingMsgs = await db
+        .select({ id: messages.id })
+        .from(messages)
+        .where(eq(messages.matchId, matchId));
+      if (existingMsgs.length < CONTACT_UNLOCK_AFTER) {
+        const remaining = CONTACT_UNLOCK_AFTER - existingMsgs.length;
         logApiCall({ endpoint, method, statusCode: 403, durationMs: Date.now() - startTime, userId, errorMessage: "Partage de contact bloqué (moins de 30 msgs)", userAgent, ipAddress });
-        
         return NextResponse.json({
           error: `🛡️ Sécurité LoveLink : Vous devez échanger au moins 30 messages avant de pouvoir partager des numéros, emails ou réseaux sociaux.\n\nIl vous reste encore ${remaining} messages à envoyer !`,
           code: "CONTACT_BLOCKED"

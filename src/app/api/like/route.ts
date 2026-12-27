@@ -7,11 +7,13 @@ import { createNotification } from "@/lib/notifications";
 import { sendPushToUser, PushTemplates } from "@/lib/push";
 import { sendMatchEmail } from "@/lib/emails";
 import { requirePhoto } from "@/lib/photo-check";
+import { getPlan, isBlockedBetween } from "@/lib/access";
 import { logApiCall } from "@/lib/api-logger";
 
 const SUPER_LIKE_LIMITS = {
   free: 1,
   premium: 5,
+  gold: 9999, // "illimités" sur la page Premium
 };
 
 // ═══════════════════════════════════════
@@ -63,7 +65,8 @@ export async function GET(req: NextRequest) {
       .limit(1);
 
     const isPremium = currentUser[0]?.isPremium ?? false;
-    const limit = isPremium ? SUPER_LIKE_LIMITS.premium : SUPER_LIKE_LIMITS.free;
+    const { isGold } = await getPlan(userId);
+      const limit = isGold ? SUPER_LIKE_LIMITS.gold : isPremium ? SUPER_LIKE_LIMITS.premium : SUPER_LIKE_LIMITS.free;
     const used = todaySuperLikes.length;
     const remaining = Math.max(0, limit - used);
     const canSuperLike = remaining > 0;
@@ -172,7 +175,8 @@ export async function POST(req: NextRequest) {
         .limit(1);
 
       const isPremium = currentUser[0]?.isPremium ?? false;
-      const limit = isPremium ? SUPER_LIKE_LIMITS.premium : SUPER_LIKE_LIMITS.free;
+      const { isGold } = await getPlan(userId);
+      const limit = isGold ? SUPER_LIKE_LIMITS.gold : isPremium ? SUPER_LIKE_LIMITS.premium : SUPER_LIKE_LIMITS.free;
 
       const today = new Date();
       today.setHours(0, 0, 0, 0);
@@ -211,6 +215,11 @@ export async function POST(req: NextRequest) {
           { status: 403 }
         );
       }
+    }
+
+    const targetId = Number(toUserId);
+    if (!Number.isInteger(targetId) || targetId === userId || (await isBlockedBetween(userId, targetId))) {
+      return NextResponse.json({ error: "Profil indisponible" }, { status: 403 });
     }
 
     const existingLike = await db

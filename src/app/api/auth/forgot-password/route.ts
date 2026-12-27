@@ -1,88 +1,69 @@
 import { NextResponse } from "next/server";
 import { db } from "@/db";
 import { users, passwordResetTokens } from "@/db/schema";
-import { eq, and, isNull } from "drizzle-orm";
+import { eq, and, isNull, gt } from "drizzle-orm";
 import crypto from "crypto";
+import { sendPasswordResetEmail } from "@/lib/emails";
 
+// Le lien de réinitialisation n'est JAMAIS renvoyé au navigateur : connaître
+// l'email et la date de naissance de quelqu'un ne prouve pas qu'on est lui.
 export async function POST(request: Request) {
   try {
-    const { identifier, birthDate } = await request.json();
+    const { identifier } = await request.json();
+    const input = String(identifier || "").trim().toLowerCase();
 
-    if (!identifier || !birthDate) {
-      return NextResponse.json(
-        { error: "Veuillez remplir tous les champs." },
-        { status: 400 }
-      );
+    if (!input) {
+      return NextResponse.json({ error: "Veuillez remplir le champ." }, { status: 400 });
     }
 
-    const cleanInput = String(identifier).trim().toLowerCase();
-    const cleanDigits = cleanInput.replace(/\D/g, "");
-    const formattedBirthDate = String(birthDate).trim();
-
-    // Récupération de tous les utilisateurs pour recherche flexible (Email ou Téléphone stocké dans email)
-    const allUsers = await db.select().from(users);
-
-    const user = allUsers.find((u) => {
-      const userEmail = u.email ? u.email.toLowerCase() : "";
-      const userDigits = userEmail.replace(/\D/g, "");
-
-      // Match par E-mail direct
-      if (userEmail === cleanInput) return true;
-
-      // Match par numéro de téléphone (si l'user a entré son numéro)
-      if (cleanDigits.length >= 6 && userDigits.includes(cleanDigits)) return true;
-
-      return false;
-    });
-
-    if (!user) {
-      return NextResponse.json(
-        { error: "Aucun compte ne correspond à cet identifiant (Numéro ou Email)." },
-        { status: 404 }
-      );
+    // Comptes créés par numéro : pas d'email, on passe par le support
+    if (!input.includes("@") || input.endsWith("@phone.lovelink237.com")) {
+      return NextResponse.json({ success: true, method: "support" });
     }
 
-    // Vérification de la date de naissance (format string YYYY-MM-DD)
-    if (!user.birthDate || user.birthDate !== formattedBirthDate) {
-      return NextResponse.json(
-        { error: "La date de naissance ne correspond pas." },
-        { status: 400 }
-      );
-    }
+    const [user] = await db
+      .select({ id: users.id, firstName: users.firstName, email: users.email })
+      .from(users)
+      .where(eq(users.email, input))
+      .limit(1);
 
-    // Token brut pour l'URL et hash SHA256 pour BDD (colonne codeHash)
-    const token = crypto.randomBytes(32).toString("hex");
-    const codeHash = crypto.createHash("sha256").update(token).digest("hex");
-    const expiresAt = new Date(Date.now() + 15 * 60 * 1000); // Expiration 15 mins
-
-    // Nettoyage des anciens tokens inutilisés
-    await db
-      .update(passwordResetTokens)
-      .set({ usedAt: new Date() })
-      .where(
-        and(
-          eq(passwordResetTokens.userId, user.id),
-          isNull(passwordResetTokens.usedAt)
+    if (user) {
+      // Un seul email toutes les 2 minutes par compte
+      const [recent] = await db
+        .select({ id: passwordResetTokens.id })
+        .from(passwordResetTokens)
+        .where(
+          and(
+            eq(passwordResetTokens.userId, user.id),
+            isNull(passwordResetTokens.usedAt),
+            gt(passwordResetTokens.expiresAt, new Date(Date.now() + 13 * 60 * 1000))
+          )
         )
-      );
+        .limit(1);
 
-    // Insertion compatible avec ton schéma exact (userId, codeHash, expiresAt)
-    await db.insert(passwordResetTokens).values({
-      userId: user.id,
-      codeHash: codeHash,
-      expiresAt: expiresAt,
-    });
+      if (!recent) {
+        const token = crypto.randomBytes(32).toString("hex");
+        const codeHash = crypto.createHash("sha256").update(token).digest("hex");
 
-    return NextResponse.json({
-      success: true,
-      message: "Identité vérifiée !",
-      redirectUrl: `/reset-password?token=${token}`,
-    });
+        await db
+          .update(passwordResetTokens)
+          .set({ usedAt: new Date() })
+          .where(and(eq(passwordResetTokens.userId, user.id), isNull(passwordResetTokens.usedAt)));
+
+        await db.insert(passwordResetTokens).values({
+          userId: user.id,
+          codeHash,
+          expiresAt: new Date(Date.now() + 15 * 60 * 1000),
+        });
+
+        await sendPasswordResetEmail(user.email, user.firstName, token);
+      }
+    }
+
+    // Même réponse que le compte existe ou non
+    return NextResponse.json({ success: true, method: "email" });
   } catch (error) {
     console.error("Forgot password error:", error);
-    return NextResponse.json(
-      { error: "Une erreur interne est survenue." },
-      { status: 500 }
-    );
+    return NextResponse.json({ error: "Une erreur interne est survenue." }, { status: 500 });
   }
 }

@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { db } from "@/db";
-import { likes, matches } from "@/db/schema";
+import { likes, matches, messages } from "@/db/schema";
+import { getPlan } from "@/lib/access";
 import { and, eq, desc, or } from "drizzle-orm";
 import { getCurrentUserId } from "@/lib/auth";
 
@@ -12,6 +13,13 @@ export async function POST() {
     }
 
     // Récupérer le dernier like/dislike de l'utilisateur
+    if (!(await getPlan(userId)).isPremium) {
+      return NextResponse.json(
+        { error: "Le Rewind est réservé aux membres Premium", code: "PREMIUM_REQUIRED" },
+        { status: 403 }
+      );
+    }
+
     const [lastLike] = await db
       .select()
       .from(likes)
@@ -32,6 +40,20 @@ export async function POST() {
     if (lastLike.isLike) {
       const user1 = Math.min(userId, toUserId);
       const user2 = Math.max(userId, toUserId);
+
+      // Ne jamais effacer une conversation déjà commencée
+      const [conversation] = await db
+        .select({ id: messages.id })
+        .from(messages)
+        .innerJoin(matches, eq(messages.matchId, matches.id))
+        .where(and(eq(matches.user1Id, user1), eq(matches.user2Id, user2)))
+        .limit(1);
+      if (conversation) {
+        return NextResponse.json(
+          { error: "Impossible d'annuler : une conversation a déjà commencé" },
+          { status: 409 }
+        );
+      }
 
       await db
         .delete(matches)

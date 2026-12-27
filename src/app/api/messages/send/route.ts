@@ -1,7 +1,9 @@
 // src/app/api/messages/send/route.ts
 import { NextResponse } from "next/server";
 import { db } from "@/db";
-import { messages, matches } from "@/db/schema";
+import { messages, matches, users } from "@/db/schema";
+import { isBlockedBetween, getPlan } from "@/lib/access";
+import { containsContact, isMedia } from "@/lib/contact-filter";
 import { and, eq, or } from "drizzle-orm";
 import { getCurrentUserId } from "@/lib/auth";
 import { requirePhoto } from "@/lib/photo-check";
@@ -50,6 +52,26 @@ export async function POST(req: Request) {
     }
 
     // 1. Vérifier si un match existe déjà
+    if (content.length > 5000) {
+      return NextResponse.json({ error: "Message trop long (maximum 5 000 caractères)" }, { status: 413 });
+    }
+
+    const [target] = await db
+      .select({ id: users.id, isBanned: users.isBanned })
+      .from(users)
+      .where(eq(users.id, receiverId))
+      .limit(1);
+    if (!target || target.isBanned || receiverId === userId || (await isBlockedBetween(userId, receiverId))) {
+      return NextResponse.json({ error: "Destinataire indisponible" }, { status: 403 });
+    }
+    // Photos et vocaux passent par la conversation, pas par ce raccourci
+    if (isMedia(content) || containsContact(content)) {
+      return NextResponse.json(
+        { error: "Ce contenu ne peut pas être envoyé ici", code: "CONTACT_BLOCKED" },
+        { status: 403 }
+      );
+    }
+
     const existingMatches = await db
       .select()
       .from(matches)
@@ -67,6 +89,13 @@ export async function POST(req: Request) {
       matchId = existingMatches[0].id;
     } else {
       // Créer le match s'il n'existe pas encore
+      // Écrire sans match est un avantage Premium (vérifié côté serveur)
+      if (!(await getPlan(userId)).isPremium) {
+        return NextResponse.json(
+          { error: "Le message direct est réservé aux membres Premium", code: "PREMIUM_REQUIRED" },
+          { status: 403 }
+        );
+      }
       const newMatches = await db
         .insert(matches)
         .values({

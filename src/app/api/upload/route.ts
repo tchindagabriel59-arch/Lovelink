@@ -23,11 +23,18 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     request.headers.get("x-real-ip") ||
     undefined;
 
-  let userId: number | null = null;
-  try {
-    userId = await getCurrentUserId();
-  } catch {
-    // Silencieux
+  const userId = await getCurrentUserId();
+  if (!userId) {
+    logApiCall({
+      endpoint,
+      method,
+      statusCode: 401,
+      durationMs: Date.now() - startTime,
+      errorMessage: "Upload refusé : utilisateur non authentifié",
+      userAgent,
+      ipAddress,
+    });
+    return NextResponse.json({ error: "Authentification requise" }, { status: 401 });
   }
 
   try {
@@ -56,6 +63,11 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
       );
     }
 
+    const declaredLength = Number(request.headers.get("content-length") || 0);
+    if (declaredLength > 10 * 1024 * 1024) {
+      return NextResponse.json({ error: "Photo trop lourde. Maximum : 10 MB" }, { status: 413 });
+    }
+
     if (!request.body) {
       logApiCall({
         endpoint,
@@ -74,9 +86,32 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
       );
     }
 
-    // Récupérer le fichier
-    const buffer = await request.arrayBuffer();
-    const sizeInMB = buffer.byteLength / (1024 * 1024);
+    // Lire le flux avec une limite stricte pour éviter de charger un body illimité en mémoire.
+    const reader = request.body.getReader();
+    const chunks: Uint8Array[] = [];
+    let totalBytes = 0;
+    const maxUploadBytes = 10 * 1024 * 1024;
+
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      totalBytes += value.byteLength;
+
+      if (totalBytes > maxUploadBytes) {
+        await reader.cancel();
+        return NextResponse.json({ error: "Photo trop lourde. Maximum : 10 MB" }, { status: 413 });
+      }
+
+      chunks.push(value);
+    }
+
+    const buffer = new Uint8Array(totalBytes);
+    let offset = 0;
+    for (const chunk of chunks) {
+      buffer.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+    const sizeInMB = totalBytes / (1024 * 1024);
 
     console.log(`[UPLOAD] Fichier reçu : ${sizeInMB.toFixed(2)} MB`);
 
@@ -116,9 +151,25 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
       return NextResponse.json({ error: "Fichier vide" }, { status: 400 });
     }
 
-    // Convertir en base64 data URI
-    const base64 = Buffer.from(buffer).toString("base64");
-    const mimeType = request.headers.get("content-type") || "image/jpeg";
+    // Détecter le véritable format à partir de la signature binaire (pas du Content-Type client).
+    const bytes = Buffer.from(buffer);
+    const isJpeg = bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
+    const isPng = bytes.length >= 8 && bytes.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
+    const isWebp = bytes.length >= 12 && bytes.toString("ascii", 0, 4) === "RIFF" && bytes.toString("ascii", 8, 12) === "WEBP";
+    const isGif = bytes.length >= 6 && ["GIF87a", "GIF89a"].includes(bytes.toString("ascii", 0, 6));
+
+    const isHeic = bytes.length >= 12 && bytes.toString("ascii", 4, 8) === "ftyp" &&
+      ["heic", "heix", "mif1", "msf1", "heif", "avif"].includes(bytes.toString("ascii", 8, 12));
+
+    const mimeType = isHeic ? "image/heic" : isJpeg ? "image/jpeg" : isPng ? "image/png" : isWebp ? "image/webp" : isGif ? "image/gif" : null;
+    if (!mimeType) {
+      return NextResponse.json(
+        { error: "Format non pris en charge. Utilise JPEG, PNG, WebP ou GIF." },
+        { status: 415 }
+      );
+    }
+
+    const base64 = bytes.toString("base64");
     const dataUri = `data:${mimeType};base64,${base64}`;
 
     // ✅ Upload vers Cloudinary avec optimisations
@@ -182,7 +233,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     return NextResponse.json(
       {
         error: "Impossible d'envoyer la photo. Réessaie ou choisis une autre photo.",
-        details: errorMessage,
+        // Les détails du fournisseur restent dans les logs serveur.
       },
       { status: 500 }
     );

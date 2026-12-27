@@ -9,7 +9,17 @@ type BoostPeriod = "1h" | "24h" | "3d" | "7d";
 
 function BoostPageContent() {
   const searchParams = useSearchParams();
-  const txStatus = searchParams.get("status");
+  const tx = searchParams.get("tx") || searchParams.get("token");
+  const [txStatus, setTxStatus] = useState<string | null>(null);
+
+  // On n'affiche "validé" qu'après vérification auprès du serveur
+  useEffect(() => {
+    if (!tx || searchParams.get("status") !== "success") return;
+    fetch(`/api/payment/verify?tx=${encodeURIComponent(tx.split("?")[0])}`)
+      .then((res) => res.json())
+      .then((data) => setTxStatus(data.success ? "success" : null))
+      .catch(() => {});
+  }, [tx, searchParams]);
   const [loading, setLoading] = useState<BoostPeriod | null>(null);
   const [timeLeft, setTimeDisplay] = useState<string | null>(null);
 

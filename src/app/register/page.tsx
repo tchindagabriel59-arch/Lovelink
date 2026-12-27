@@ -262,35 +262,6 @@ function RegisterPageContent() {
     setError("");
 
     try {
-      let uploadedPhotoUrl = "";
-      if (photoFile) {
-        try {
-          const uploadRes = await fetch("/api/upload", {
-            method: "POST",
-            headers: {
-              "Content-Type": photoFile.type || "image/jpeg",
-            },
-            body: photoFile,
-          });
-
-          if (uploadRes.ok) {
-            const uploadData = await uploadRes.json();
-            uploadedPhotoUrl = uploadData.url || uploadData.display_url || "";
-          } else {
-            const errData = await uploadRes.json().catch(() => null);
-            setError(
-              errData?.error || "Erreur d'envoi de la photo. Réessaie."
-            );
-            setLoading(false);
-            return;
-          }
-        } catch {
-          setError("Impossible d'envoyer la photo. Vérifie ta connexion.");
-          setLoading(false);
-          return;
-        }
-      }
-
       const res = await fetch("/api/auth/register", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -307,7 +278,6 @@ function RegisterPageContent() {
           occupation: form.occupation,
           maritalStatus: form.maritalStatus,
           discoverySource: form.discoverySource,
-          photoUrl: uploadedPhotoUrl,
           referralCode: activeReferralCode,
         }),
       });
@@ -317,6 +287,28 @@ function RegisterPageContent() {
         setError(data.error || "Erreur lors de l'inscription");
         setLoading(false);
         return;
+      }
+
+      // La photo part après la création du compte : l'envoi exige une session.
+      // En cas d'échec, la page de bienvenue la redemande.
+      if (photoFile) {
+        try {
+          const uploadRes = await fetch("/api/upload", {
+            method: "POST",
+            headers: { "Content-Type": photoFile.type || "image/jpeg" },
+            body: photoFile,
+          });
+          if (uploadRes.ok) {
+            const uploadData = await uploadRes.json();
+            await fetch("/api/profile", {
+              method: "PUT",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ photoUrl: uploadData.url }),
+            });
+          }
+        } catch (e) {
+          console.error("Envoi photo après inscription:", e);
+        }
       }
 
       if (typeof window !== "undefined" && typeof window.fbq === "function") {
