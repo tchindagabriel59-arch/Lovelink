@@ -3,7 +3,7 @@ import { db } from "@/db";
 import { payments, users } from "@/db/schema";
 import { and, eq, or } from "drizzle-orm";
 import { verifyNotchPaySignature } from "@/lib/notchpay";
-import { getSubscriptionExpiryDate, BillingPeriod } from "@/lib/paydunya";
+import { BillingPeriod } from "@/lib/paydunya";
 
 export async function POST(req: NextRequest) {
   try {
@@ -108,7 +108,6 @@ export async function POST(req: NextRequest) {
     const userId = payment.userId;
     const plan = payment.plan;
     const period = payment.billingPeriod as BillingPeriod;
-    const expiresAt = getSubscriptionExpiryDate(period);
 
     const [user] = await db.select().from(users).where(eq(users.id, userId)).limit(1);
 
