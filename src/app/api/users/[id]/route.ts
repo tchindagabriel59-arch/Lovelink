@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/db";
 import { users } from "@/db/schema";
 import { and, eq, isNull, or } from "drizzle-orm";
-import { isBlockedBetween } from "@/lib/access";
+import { getPlan, isBlockedBetween } from "@/lib/access";
 import { getCurrentUserId } from "@/lib/auth";
 
 export async function GET(
@@ -52,7 +52,14 @@ export async function GET(
       return NextResponse.json({ error: "Utilisateur introuvable" }, { status: 404 });
     }
 
-    return NextResponse.json({ user: targetUser });
+    // Gratuit : photo principale seulement, les autres ne quittent pas le serveur
+    const { photo1Url, photo2Url, photo3Url, photo4Url, ...publicUser } = targetUser;
+    const photoCount = [targetUser.photoUrl, photo1Url, photo2Url, photo3Url, photo4Url].filter(Boolean).length;
+    const canSeeAll = targetId === currentUserId || (await getPlan(currentUserId)).isPremium;
+
+    return NextResponse.json({
+      user: canSeeAll ? { ...targetUser, photoCount } : { ...publicUser, photoCount },
+    });
   } catch (error) {
     console.error("Erreur GET user public profile:", error);
     return NextResponse.json({ error: "Erreur serveur" }, { status: 500 });

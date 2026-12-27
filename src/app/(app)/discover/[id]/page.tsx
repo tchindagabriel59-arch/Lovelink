@@ -34,6 +34,7 @@ interface PublicProfile {
   photo2Url: string;
   photo3Url: string;
   photo4Url: string;
+  photoCount?: number;
   isOnline: boolean;
   lastSeen: string;
   isVerified: boolean;
@@ -159,7 +160,7 @@ export default function PublicProfilePage({
           <div className="mb-8">
             <h3 className="font-bold text-slate-800 flex items-center gap-2 mb-3">
               <Images className="w-5 h-5 text-emerald-500" />
-              Photos ({allPhotos.length})
+              Photos ({profile.photoCount ?? allPhotos.length})
             </h3>
             
             <div className="grid grid-cols-4 gap-2">

@@ -3,7 +3,7 @@ import { db } from "@/db";
 import { users } from "@/db/schema";
 import { eq } from "drizzle-orm";
 import { getCurrentUserId } from "@/lib/auth";
-import { isBlockedBetween } from "@/lib/access";
+import { getPlan, isBlockedBetween } from "@/lib/access";
 
 function calculateDistance(lat1: number, lon1: number, lat2: number, lon2: number): number {
   const R = 6371;
@@ -94,6 +94,10 @@ export async function GET(
           profile.longitude
         )
       );
+    }
+
+    if (profileId !== userId && !(await getPlan(userId)).isPremium) {
+      profile.photo1Url = profile.photo2Url = profile.photo3Url = profile.photo4Url = null;
     }
 
     return NextResponse.json({
