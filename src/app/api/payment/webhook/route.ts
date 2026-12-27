@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/db";
 import { payments, users, subscriptions, notifications } from "@/db/schema";
-import { and, eq } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import { verifyPayDunyaInvoice } from "@/lib/paydunya";
 import { sendPushToUser, PushTemplates } from "@/lib/push";
 
@@ -45,42 +45,11 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ success: true, message: "Déjà traité" });
     }
 
-    if (payment.status !== "pending") {
-      return NextResponse.json(
-        { success: false, message: "Paiement non disponible pour traitement", status: payment.status },
-        { status: payment.status === "processing" ? 202 : 409 }
-      );
-    }
-
-    if (verification.invoice.token !== payment.paymentToken) {
-      return NextResponse.json({ error: "Jeton de facture incohérent" }, { status: 400 });
-    }
-
     const providerStatus = String(verification.status || "").toLowerCase();
     const now = new Date();
 
-    // 4) Paiement validé : vérifier le montant avant toute activation.
+    // 4) Paiement validé
     if (providerStatus === "completed" || providerStatus === "success") {
-      if (
-        !Number.isFinite(Number(verification.invoice.total_amount)) ||
-        Number(verification.invoice.total_amount) !== Number(payment.amount)
-      ) {
-        console.error("[PayDunya webhook] Amount mismatch for payment", payment.id);
-        return NextResponse.json({ error: "Montant de facture incohérent" }, { status: 400 });
-      }
-
-      // Réserver atomiquement le paiement : un webhook concurrent ne peut pas activer deux fois.
-      const [claimedPayment] = await db
-        .update(payments)
-        .set({ status: "processing", updatedAt: now, webhookReceivedAt: now })
-        .where(and(eq(payments.id, payment.id), eq(payments.status, "pending")))
-        .returning({ id: payments.id });
-
-      if (!claimedPayment) {
-        return NextResponse.json({ success: true, message: "Paiement déjà en cours" }, { status: 202 });
-      }
-
-      try {
       const userId = Number(payment.userId);
 
       // ═══════════════════════════════════════
@@ -251,13 +220,6 @@ export async function POST(req: NextRequest) {
         .where(eq(payments.id, payment.id));
 
       return NextResponse.json({ success: true, activated: true });
-      } catch (activationError) {
-        await db
-          .update(payments)
-          .set({ status: "pending", updatedAt: new Date() })
-          .where(eq(payments.id, payment.id));
-        throw activationError;
-      }
     }
 
     // 6) Échec / annulation
