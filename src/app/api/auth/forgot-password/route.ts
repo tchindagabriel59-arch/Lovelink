@@ -3,6 +3,7 @@ import { db } from "@/db";
 import { users, passwordResetTokens } from "@/db/schema";
 import { eq, and, isNull, gt } from "drizzle-orm";
 import crypto from "crypto";
+import { countEvents, recordEvent } from "@/lib/rate-limit";
 import { sendPasswordResetEmail } from "@/lib/emails";
 
 // Le lien de réinitialisation n'est JAMAIS renvoyé au navigateur : connaître
@@ -20,6 +21,26 @@ export async function POST(request: Request) {
     if (!input.includes("@") || input.endsWith("@phone.lovelink237.com")) {
       return NextResponse.json({ success: true, method: "support" });
     }
+
+    // 10 demandes par heure et par IP, 5 par jour et par adresse email.
+    // Même réponse que le compte existe ou non.
+    const endpoint = "/api/auth/forgot-password";
+    const ipAddress =
+      request.headers.get("x-forwarded-for")?.split(",")[0].trim().slice(0, 45) || undefined;
+    const tag = `reset:${crypto.createHash("sha256").update(input).digest("hex").slice(0, 16)}`;
+    const [byIp, byEmail] = await Promise.all([
+      ipAddress
+        ? countEvents(endpoint, new Date(Date.now() - 60 * 60 * 1000), { ipAddress })
+        : 0,
+      countEvents(endpoint, new Date(Date.now() - 24 * 60 * 60 * 1000), { tag }),
+    ]);
+    if (byIp >= 10 || byEmail >= 5) {
+      return NextResponse.json(
+        { error: "Trop de demandes. Réessaie plus tard ou contacte le support." },
+        { status: 429 }
+      );
+    }
+    await recordEvent(endpoint, 200, { ipAddress, tag });
 
     const [user] = await db
       .select({ id: users.id, firstName: users.firstName, email: users.email })
