@@ -3,6 +3,8 @@ import { db } from "@/db";
 import { users } from "@/db/schema";
 import { eq, or, sql } from "drizzle-orm";
 import bcrypt from "bcryptjs";
+import { createHash } from "crypto";
+import { countEvents, recordEvent } from "@/lib/rate-limit";
 import { createToken } from "@/lib/auth";
 
 export const dynamic = "force-dynamic";
@@ -31,6 +33,28 @@ export async function POST(req: NextRequest) {
     }
 
     const cleanInput = inputIdentifier.toLowerCase();
+
+    // Anti force brute : 8 échecs par compte ou 40 par adresse IP en 15 minutes.
+    // La limite IP est large : les opérateurs mobiles partagent leurs adresses.
+    const ipAddress =
+      req.headers.get("x-forwarded-for")?.split(",")[0].trim().slice(0, 45) || undefined;
+    // 651..., 237651... et +237 651... désignent le même compte
+    const accountKey = cleanInput.includes("@")
+      ? cleanInput
+      : cleanInput.replace(/\D/g, "").replace(/^237/, "");
+    const tag = `login_fail:${createHash("sha256").update(accountKey).digest("hex").slice(0, 16)}`;
+    const since = new Date(Date.now() - 15 * 60 * 1000);
+    const [accountFails, ipFails] = await Promise.all([
+      countEvents("/api/auth/login", since, { tag }),
+      ipAddress ? countEvents("/api/auth/login", since, { ipAddress }) : 0,
+    ]);
+    if (accountFails >= 8 || ipFails >= 40) {
+      return NextResponse.json(
+        { error: "Trop de tentatives. Réessaie dans 15 minutes." },
+        { status: 429 }
+      );
+    }
+    const recordFailure = () => recordEvent("/api/auth/login", 401, { tag, ipAddress });
     const cleanDigits = inputIdentifier.replace(/[\s\-\+\(\)]/g, "");
     const cleanNo237 = cleanDigits.replace(/^237/, "");
 
@@ -59,6 +83,7 @@ export async function POST(req: NextRequest) {
     }
 
     if (!user) {
+      await recordFailure();
       return NextResponse.json(
         { error: "Identifiant ou mot de passe incorrect" },
         { status: 401 }
@@ -84,6 +109,7 @@ export async function POST(req: NextRequest) {
     }
 
     if (!passwordMatch) {
+      await recordFailure();
       return NextResponse.json(
         { error: "Identifiant ou mot de passe incorrect" },
         { status: 401 }

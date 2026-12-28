@@ -4,6 +4,7 @@ import { users } from "@/db/schema";
 import { eq } from "drizzle-orm";
 import { getCurrentUserId } from "@/lib/auth";
 import { getPlan } from "@/lib/access";
+import { countEvents, recordEvent } from "@/lib/rate-limit";
 
 // Limites de boosts
 const BOOST_LIMITS = {
@@ -12,6 +13,7 @@ const BOOST_LIMITS = {
   // Gold : illimité (à implémenter plus tard)
 };
 
+const BOOST_EVENT = "/api/boost";
 const BOOST_DURATION_MS = 30 * 60 * 1000; // 30 minutes
 const COOLDOWN_FREE_MS = 24 * 60 * 60 * 1000; // 24h pour gratuit
 
@@ -54,16 +56,7 @@ export async function GET() {
       const today = new Date();
       today.setHours(0, 0, 0, 0);
 
-      const lastBoost = user?.lastBoostAt ? new Date(user.lastBoostAt) : null;
-
-      // Si le dernier boost est aujourd'hui, on utilise un système simple
-      // Note : Pour un système parfait, il faudrait une table boost_history
-      // Ici on approxime : si lastBoost aujourd'hui, on compte 1
-      if (lastBoost && lastBoost >= today) {
-        // Approximation : on considère 1 boost utilisé si dernier boost < 24h
-        // Pour une vraie multi-boost par jour, il faudrait modifier le schéma
-        boostsUsedToday = 1;
-      }
+      boostsUsedToday = await countEvents(BOOST_EVENT, today, { userId });
 
       boostsRemaining = Math.max(0, limit - boostsUsedToday);
       canBoost = !isActive && boostsRemaining > 0;
@@ -143,26 +136,14 @@ export async function POST() {
     if (isGold) {
       // Gold : boosts illimités (un seul actif à la fois)
     } else if (isPremium) {
-      // Premium : max 3 boosts par jour
       const today = new Date();
       today.setHours(0, 0, 0, 0);
-
-      const lastBoost = user?.lastBoostAt ? new Date(user.lastBoostAt) : null;
-
-      // Vérification simplifiée : si le dernier boost est d'aujourd'hui, on limite
-      // Note : Idéalement il faudrait une table boost_history pour compter précisément
-      if (lastBoost && lastBoost >= today) {
-        // Pour Premium, on autorise jusqu'à 3 boosts, mais on ne peut pas les compter précisément
-        // sans historique. On autorise si le dernier boost est terminé (>30min)
-        const lastBoostEnd = new Date(lastBoost.getTime() + BOOST_DURATION_MS);
-        if (lastBoostEnd > now) {
-          return NextResponse.json(
-            {
-              error: "Tu as déjà un boost actif ou récent. Patiente un peu !",
-            },
-            { status: 429 }
-          );
-        }
+      const used = await countEvents(BOOST_EVENT, today, { userId });
+      if (used >= BOOST_LIMITS.premium) {
+        return NextResponse.json(
+          { error: "Tu as utilisé tes 3 boosts du jour. Reviens demain !" },
+          { status: 429 }
+        );
       }
     } else {
       // Gratuit : cooldown 24h
@@ -199,6 +180,8 @@ export async function POST() {
         updatedAt: now,
       })
       .where(eq(users.id, userId));
+
+    await recordEvent(BOOST_EVENT, 200, { userId, tag: "boost_active" });
 
     return NextResponse.json({
       success: true,

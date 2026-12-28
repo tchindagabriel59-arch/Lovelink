@@ -3,6 +3,7 @@ import { getCurrentUserId } from "@/lib/auth";
 import { db } from "@/db";
 import { users } from "@/db/schema";
 import { eq } from "drizzle-orm";
+import { countEvents, recordEvent } from "@/lib/rate-limit";
 
 const GROQ_API_KEY = process.env.GROQ_API_KEY || "";
 
@@ -43,9 +44,8 @@ const LOVELINK_KNOWLEDGE = `
 - Mot de passe oublié :
   1) Aller sur /forgot-password
   2) Entrer numéro ou email
-  3) Bouton "Réinitialiser via WhatsApp" → message au support
-  4) L'équipe envoie un mot de passe temporaire après vérif
-- Ne JAMAIS dire "réinitialise par email automatique" sauf si on l'a vraiment (aujourd'hui = WhatsApp support).
+  3) Avec un email : un lien valable 15 minutes est envoyé par email (vérifier les spams)
+  4) Avec un numéro : un bouton ouvre WhatsApp, et le support envoie un mot de passe temporaire après vérification
 
 ## Découvrir (swipe)
 - Page /discover : cartes profils, Like ❤️, Non ❌, Super Like ⭐, Rewind (Premium), Message direct (Premium), Boost 🚀
@@ -112,7 +112,7 @@ const LOVELINK_KNOWLEDGE = `
 7. Si blocage : contacter support WhatsApp avec ID user / capture
 
 ### "Mot de passe oublié"
-→ /forgot-password → WhatsApp support
+→ /forgot-password → lien par email, ou support WhatsApp pour un compte créé avec un numéro
 
 ### "Je n'ai pas d'email"
 → S'inscrire / se connecter avec le numéro WhatsApp
@@ -230,6 +230,16 @@ export async function POST(req: NextRequest) {
     const [user] = await db.select().from(users).where(eq(users.id, userId)).limit(1);
     const u = user as any;
 
+    // Protège le quota de l'IA contre les abus
+    const hourAgo = new Date(Date.now() - 60 * 60 * 1000);
+    if ((await countEvents("/api/ai-coach", hourAgo, { userId })) >= 30) {
+      return NextResponse.json(
+        { error: "Gabi a besoin d'une petite pause. Réessaie dans un moment 😊" },
+        { status: 429 }
+      );
+    }
+    await recordEvent("/api/ai-coach", 200, { userId });
+
     const body = await req.json();
     const {
       action,
@@ -246,7 +256,7 @@ export async function POST(req: NextRequest) {
     };
 
     const systemPrompt = buildSystemPrompt(u);
-    const target = targetName || "ton match";
+    const target = String(targetName || "ton match").slice(0, 60);
     const city = u?.city || targetCity || "Cameroun";
 
     // Accroches chat
@@ -293,6 +303,7 @@ Exactement 3 lignes, sans numéros, sans guillemets, sans intro.`,
               h.content.trim().length > 0
           )
           .slice(-20)
+          .map((h) => ({ role: h.role, content: h.content.slice(0, 2000) }))
       : [];
 
     const groqMessages: { role: string; content: string }[] = [
@@ -300,15 +311,16 @@ Exactement 3 lignes, sans numéros, sans guillemets, sans intro.`,
       ...historySafe,
     ];
 
+    const prompt = typeof userPrompt === "string" ? userPrompt.slice(0, 2000) : "";
     const last = historySafe[historySafe.length - 1];
-    if (userPrompt && (!last || last.content !== userPrompt)) {
-      groqMessages.push({ role: "user", content: userPrompt });
+    if (prompt && (!last || last.content !== prompt)) {
+      groqMessages.push({ role: "user", content: prompt });
     }
 
     if (groqMessages.length === 1) {
       groqMessages.push({
         role: "user",
-        content: userPrompt || "Explique-moi brièvement comment LoveLink fonctionne.",
+        content: prompt || "Explique-moi brièvement comment LoveLink fonctionne.",
       });
     }
 
@@ -319,7 +331,7 @@ Exactement 3 lignes, sans numéros, sans guillemets, sans intro.`,
       advice: aiResponse,
     });
   } catch (error: unknown) {
-    const msg = error instanceof Error ? error.message : "Erreur Gabi AI";
-    return NextResponse.json({ error: msg }, { status: 500 });
+    console.error("Gabi AI:", error);
+    return NextResponse.json({ error: "Gabi est indisponible pour le moment." }, { status: 500 });
   }
 }
