@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse, after } from "next/server";
+import { countEvents, recordEvent } from "@/lib/rate-limit";
 import { db } from "@/db";
 import { users } from "@/db/schema";
 import { eq } from "drizzle-orm";
@@ -44,6 +45,22 @@ export async function POST(req: NextRequest) {
     undefined;
 
   try {
+    // Anti faux comptes : 5 inscriptions réussies par heure et 20 par jour et par IP.
+    // Limites larges : les opérateurs mobiles partagent leurs adresses.
+    if (ipAddress) {
+      const filter = { ipAddress: ipAddress.slice(0, 45), tag: "register_ok" };
+      const [lastHour, lastDay] = await Promise.all([
+        countEvents(endpoint, new Date(Date.now() - 60 * 60 * 1000), filter),
+        countEvents(endpoint, new Date(Date.now() - 24 * 60 * 60 * 1000), filter),
+      ]);
+      if (lastHour >= 5 || lastDay >= 20) {
+        return NextResponse.json(
+          { error: "Trop d'inscriptions depuis cette connexion. Réessaie plus tard ou contacte le support." },
+          { status: 429 }
+        );
+      }
+    }
+
     const body = await req.json();
     const { 
       email: rawEmail, 
@@ -177,6 +194,8 @@ export async function POST(req: NextRequest) {
         referredBy: referrer?.id || null,
       } as any)
       .returning();
+
+    await recordEvent(endpoint, 200, { userId: newUser.id, ipAddress, tag: "register_ok" });
 
     const token = await createToken(newUser.id);
 
