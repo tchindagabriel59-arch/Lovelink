@@ -1,3 +1,4 @@
+import { rewardReferrer } from "@/lib/referral";
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/db";
 import { users } from "@/db/schema";
@@ -149,6 +150,21 @@ export async function POST(req: NextRequest) {
         content:
           "✅ Félicitations ! Votre badge de vérification a été approuvé. Le badge bleu apparaît maintenant sur votre profil !",
       });
+
+      // Parrainage : le parrain est récompensé une fois le filleul vérifié
+      try {
+        const referrerId = await rewardReferrer(Number(targetUserId));
+        if (referrerId) {
+          await createNotification({
+            userId: referrerId,
+            type: "match",
+            fromUserId: adminId,
+            content: `🎁 ${target.firstName} a vérifié son profil : tu gagnes 7 jours de Premium !`,
+          });
+        }
+      } catch (err) {
+        console.error("Erreur récompense parrainage:", err);
+      }
 
       try {
         await sendPushToUser(targetUserId, PushTemplates.verified());

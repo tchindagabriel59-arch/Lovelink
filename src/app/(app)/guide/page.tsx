@@ -372,11 +372,11 @@ export default function GuidePage() {
               </div>
               <div>
                 <h3 className="font-black text-slate-900">Système de Parrainage 🎁</h3>
-                <p className="text-xs text-slate-600">100% gratuit, sans limite</p>
+                <p className="text-xs text-slate-600">100% gratuit, jusqu'à 4 récompenses par mois</p>
               </div>
             </div>
             <p className="text-slate-800 text-sm mt-3">
-              Invite tes amis sur LoveLink et gagne <strong>7 jours de Premium GRATUIT</strong> pour chaque inscription !
+              Invite tes amis sur LoveLink et gagne <strong>7 jours de Premium GRATUIT</strong> pour chaque ami inscrit dont le profil est vérifié (4 par mois maximum) !
             </p>
           </div>
 
@@ -412,11 +412,11 @@ export default function GuidePage() {
                 3
               </div>
               <div className="flex-1">
-                <h5 className="font-bold text-slate-900 text-sm">Ils s'inscrivent = Vous gagnez tous les 2 !</h5>
+                <h5 className="font-bold text-slate-900 text-sm">Ils s'inscrivent, puis vérifient leur profil</h5>
                 <p className="text-xs text-slate-600">
-                  <strong className="text-emerald-600">+7 jours Premium GRATUIT pour toi</strong>
+                  <strong className="text-emerald-600">+7 jours Premium pour toi quand son profil est vérifié</strong>
                   <br/>
-                  <strong className="text-emerald-600">+7 jours Premium GRATUIT pour ton ami</strong>
+                  <strong className="text-emerald-600">+7 jours Premium pour ton ami dès son inscription</strong>
                 </p>
               </div>
             </div>

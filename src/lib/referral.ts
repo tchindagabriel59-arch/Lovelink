@@ -1,6 +1,6 @@
 import { db } from "@/db";
 import { users, referrals } from "@/db/schema";
-import { eq, sql } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 
 /**
  * 🎁 Génère un code de parrainage unique
@@ -39,98 +39,96 @@ export async function generateUniqueReferralCode(firstName: string): Promise<str
   return `${baseName}${Date.now().toString().slice(-6)}`;
 }
 
+const SEVEN_DAYS = 7 * 24 * 60 * 60 * 1000;
+export const MAX_REWARDS_PER_MONTH = 4;
+
+/** Ajoute 7 jours de Premium, sans offrir un ancien plan Gold expiré */
+async function addSevenDays(userId: number) {
+  const [u] = await db.select().from(users).where(eq(users.id, userId)).limit(1);
+  if (!u) return false;
+  const now = new Date();
+  const active = u.isPremium && !!u.premiumExpiresAt && u.premiumExpiresAt > now;
+  // Premium sans date de fin : ne pas le transformer en Premium de 7 jours
+  if (u.isPremium && !u.premiumExpiresAt) return true;
+  const base = active ? u.premiumExpiresAt! : now;
+  await db
+    .update(users)
+    .set({
+      isPremium: true,
+      premiumExpiresAt: new Date(base.getTime() + SEVEN_DAYS),
+      premiumPlan: active ? u.premiumPlan || "premium" : "premium",
+      updatedAt: now,
+    })
+    .where(eq(users.id, userId));
+  return true;
+}
+
 /**
- * 🎁 Applique le parrainage : 7 jours de Premium au parrain ET au filleul
+ * 🎁 À l'inscription : 7 jours au filleul. Le parrain attend la vérification.
  */
 export async function applyReferralReward(
   referrerId: number,
   referredUserId: number
 ): Promise<{ success: boolean; error?: string }> {
   try {
-    // Vérifier que ce n'est pas le même user (auto-parrainage impossible)
     if (referrerId === referredUserId) {
       return { success: false, error: "Auto-parrainage impossible" };
     }
 
-    // Vérifier si ce parrainage existe déjà (évite double récompense)
-    const existingReferral = await db
-      .select()
-      .from(referrals)
-      .where(eq(referrals.referredUserId, referredUserId))
-      .limit(1);
+    // referredUserId est unique : un second appel n'insère rien
+    const inserted = await db
+      .insert(referrals)
+      .values({ referrerId, referredUserId, rewardApplied: false, rewardType: "premium_7d" })
+      .onConflictDoNothing()
+      .returning({ id: referrals.id });
 
-    if (existingReferral.length > 0) {
+    if (inserted.length === 0) {
       return { success: false, error: "Parrainage déjà appliqué" };
     }
 
-    // Récupérer les 2 users
-    const [referrer, referredUser] = await Promise.all([
-      db.select().from(users).where(eq(users.id, referrerId)).limit(1),
-      db.select().from(users).where(eq(users.id, referredUserId)).limit(1),
-    ]);
-
-    if (referrer.length === 0 || referredUser.length === 0) {
-      return { success: false, error: "Utilisateur introuvable" };
-    }
-
-    const referrerData = referrer[0];
-    const referredData = referredUser[0];
-
-    // Calculer les nouvelles dates d'expiration Premium (+7 jours)
-    const now = new Date();
-    const SEVEN_DAYS = 7 * 24 * 60 * 60 * 1000;
-
-    // Pour le parrain : ajouter 7 jours à sa date actuelle (ou now si pas Premium)
-    const referrerCurrentExpiry = referrerData.premiumExpiresAt 
-      ? new Date(referrerData.premiumExpiresAt) 
-      : now;
-    const referrerBaseDate = referrerCurrentExpiry > now ? referrerCurrentExpiry : now;
-    const referrerNewExpiry = new Date(referrerBaseDate.getTime() + SEVEN_DAYS);
-
-    // Pour le filleul : 7 jours à partir de maintenant
-    const referredCurrentExpiry = referredData.premiumExpiresAt 
-      ? new Date(referredData.premiumExpiresAt) 
-      : now;
-    const referredBaseDate = referredCurrentExpiry > now ? referredCurrentExpiry : now;
-    const referredNewExpiry = new Date(referredBaseDate.getTime() + SEVEN_DAYS);
-
-    // Appliquer les récompenses en parallèle
-    await Promise.all([
-      // Mise à jour du parrain : +7j Premium + increment referralCount
-      db
-        .update(users)
-        .set({
-          isPremium: true,
-          premiumExpiresAt: referrerNewExpiry,
-          premiumPlan: referrerData.premiumPlan || "premium",
-          referralCount: sql`${users.referralCount} + 1`,
-        })
-        .where(eq(users.id, referrerId)),
-
-      // Mise à jour du filleul : +7j Premium
-      db
-        .update(users)
-        .set({
-          isPremium: true,
-          premiumExpiresAt: referredNewExpiry,
-          premiumPlan: "premium",
-        })
-        .where(eq(users.id, referredUserId)),
-
-      // Enregistrer dans l'historique des parrainages
-      db.insert(referrals).values({
-        referrerId: referrerId,
-        referredUserId: referredUserId,
-        rewardApplied: true,
-        rewardType: "premium_7d",
-      }),
-    ]);
-
+    await addSevenDays(referredUserId);
     return { success: true };
-  } catch (error: any) {
+  } catch (error) {
     console.error("Erreur applyReferralReward:", error);
-    return { success: false, error: error.message };
+    return { success: false, error: "Erreur parrainage" };
   }
+}
+
+/**
+ * ✅ À la validation du badge du filleul : 7 jours au parrain,
+ * dans la limite de 4 récompenses par mois. Renvoie l'id du parrain récompensé.
+ */
+export async function rewardReferrer(referredUserId: number): Promise<number | null> {
+  const [referral] = await db
+    .select()
+    .from(referrals)
+    .where(eq(referrals.referredUserId, referredUserId))
+    .limit(1);
+  if (!referral || referral.rewardApplied) return null;
+
+  // Le mois de la récompense est gardé dans rewardType (pas de migration)
+  const monthTag = `premium_7d:${new Date().toISOString().slice(0, 7)}`;
+  const [{ count }] = await db
+    .select({ count: sql<number>`count(*)::int` })
+    .from(referrals)
+    .where(and(eq(referrals.referrerId, referral.referrerId), eq(referrals.rewardType, monthTag)));
+  if (Number(count) >= MAX_REWARDS_PER_MONTH) return null;
+
+  // Réservation atomique : jamais deux récompenses pour le même filleul
+  const claimed = await db
+    .update(referrals)
+    .set({ rewardApplied: true, rewardType: monthTag })
+    .where(and(eq(referrals.id, referral.id), eq(referrals.rewardApplied, false)))
+    .returning({ id: referrals.id });
+  if (claimed.length === 0) return null;
+
+  await addSevenDays(referral.referrerId);
+  await db
+    .update(users)
+    .set({ referralCount: sql`${users.referralCount} + 1` })
+    .where(eq(users.id, referral.referrerId));
+
+  return referral.referrerId;
 }
 
 /**
@@ -180,6 +178,7 @@ export async function getReferralStats(userId: number) {
       firstName: users.firstName,
       photoUrl: users.photoUrl,
       createdAt: users.createdAt,
+      rewarded: referrals.rewardApplied,
     })
     .from(referrals)
     .innerJoin(users, eq(users.id, referrals.referredUserId))
