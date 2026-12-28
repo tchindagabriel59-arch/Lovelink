@@ -31,7 +31,7 @@ const LOVELINK_KNOWLEDGE = `
 - Premium : /premium
 - Vérification badge bleu : /verification
 - Guide : /guide
-- Parrainage : /parrainage
+- Parrainage : /parrainage (le filleul reçoit 7 jours Premium à l'inscription ; le parrain reçoit 7 jours quand le profil du filleul est vérifié, 4 fois par mois maximum)
 - Mot de passe oublié : /forgot-password
 - Connexion : /login
 - Inscription (tunnel 8 étapes) : /register

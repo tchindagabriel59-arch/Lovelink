@@ -26,6 +26,7 @@ interface ReferralData {
     firstName: string;
     photoUrl?: string;
     createdAt: string;
+    rewarded: boolean;
   }>;
 }
 
@@ -145,7 +146,7 @@ export default function ParrainagePage() {
                   <h3 className="text-4xl font-black tracking-widest font-mono bg-gradient-to-r from-rose-400 via-purple-400 to-amber-300 bg-clip-text text-transparent">
                     {data?.referralCode || "CHARGEMENT..."}
                   </h3>
-                  <p className="text-xs text-slate-400 mt-1">Chaque ami qui s&apos;inscrit avec ce code te donne 7 jours Premium</p>
+                  <p className="text-xs text-slate-400 mt-1">Chaque ami inscrit avec ce code puis vérifié te donne 7 jours Premium (4 par mois maximum)</p>
                 </div>
                 <button
                   onClick={copyCode}
@@ -182,7 +183,7 @@ export default function ParrainagePage() {
           <div className="bg-slate-900/60 border border-slate-700/30 rounded-2xl p-5 text-center">
             <Users className="w-6 h-6 text-blue-400 mx-auto mb-2" />
             <p className="text-2xl font-black text-white">{data?.referralCount || 0}</p>
-            <p className="text-xs text-slate-400">Filleuls</p>
+            <p className="text-xs text-slate-400">Filleuls vérifiés</p>
           </div>
           
           <div className="bg-slate-900/60 border border-amber-500/20 rounded-2xl p-5 text-center">
@@ -226,7 +227,7 @@ export default function ParrainagePage() {
               <div className="w-10 h-10 bg-gradient-to-br from-amber-400 to-orange-500 rounded-full flex items-center justify-center font-black text-sm shrink-0 shadow-lg shadow-amber-500/25">3</div>
               <div>
                 <h4 className="font-bold">Tu gagnes du Premium !</h4>
-                <p className="text-sm text-slate-300">7 jours de Premium gratuit pour toi ET pour ton ami ! 🎉</p>
+                <p className="text-sm text-slate-300">Ton ami reçoit 7 jours dès son inscription. Toi, tu reçois 7 jours quand son profil est vérifié (badge bleu), dans la limite de 4 par mois. 🎉</p>
               </div>
             </div>
           </div>
@@ -261,7 +262,7 @@ export default function ParrainagePage() {
                   </div>
                   <div className="flex items-center gap-1 text-xs text-amber-400 font-semibold">
                     <Gift className="w-4 h-4" />
-                    +7j Premium
+                    {filleul.rewarded ? "+7j Premium" : "Pas encore récompensé"}
                   </div>
                 </div>
               ))}
