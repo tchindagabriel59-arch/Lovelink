@@ -6,7 +6,7 @@ import { getCurrentUserId } from "@/lib/auth";
 import { createNotification } from "@/lib/notifications";
 import { sendPushToUser, PushTemplates } from "@/lib/push";
 import { requirePhoto } from "@/lib/photo-check";
-import { isBlockedBetween } from "@/lib/access";
+import { getPlan, isBlockedBetween } from "@/lib/access";
 import { containsContact, isValidMedia, isMedia, CONTACT_UNLOCK_AFTER } from "@/lib/contact-filter";
 import { logApiCall } from "@/lib/api-logger";
 
@@ -144,6 +144,13 @@ export async function POST(
     // Les vocaux sont en base64 : limite bien plus haute que pour le texte
     if (cleanContent.length > (isMedia(cleanContent) ? 4_000_000 : 5000)) {
       return NextResponse.json({ error: "Message trop long" }, { status: 413 });
+    }
+
+    if (cleanContent.startsWith("[AUDIO]") && !(await getPlan(userId)).isPremium) {
+      return NextResponse.json(
+        { error: "Les messages vocaux sont réservés aux membres Premium", code: "PREMIUM_REQUIRED" },
+        { status: 403 }
+      );
     }
 
     // 1. Récupérer le match et les infos de l'expéditeur
